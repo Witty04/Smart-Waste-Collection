@@ -1,0 +1,3336 @@
+﻿
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\config\DatabaseConnection.java =====
+package smartwaste.config;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.Properties;
+
+public final class DatabaseConnection {
+    private DatabaseConnection() {}
+
+    public static Connection open() throws SQLException {
+        Properties settings = new Properties();
+        try (InputStream input = DatabaseConnection.class.getResourceAsStream("/db.properties")) {
+            if (input == null) {
+                throw new SQLException("Salin db.properties.example ke db.properties dahulu.");
+            }
+            settings.load(input);
+        } catch (IOException error) {
+            throw new SQLException("Gagal membaca db.properties.", error);
+        }
+        return DriverManager.getConnection(settings.getProperty("db.url"),
+                settings.getProperty("db.username"), settings.getProperty("db.password"));
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\mysql\MysqlKendaraanDAO.java =====
+package smartwaste.dao.mysql;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
+import java.util.ArrayList;
+import java.util.List;
+import smartwaste.config.DatabaseConnection;
+import smartwaste.dao.KendaraanDAO;
+import smartwaste.model.Kendaraan;
+
+public final class MysqlKendaraanDAO implements KendaraanDAO {
+
+    public String generateNextId() throws SQLException {
+        String sql = "SELECT MAX(CAST(SUBSTRING(id_kendaraan, 2) AS UNSIGNED)) AS max_no "
+                + "FROM kendaraan WHERE id_kendaraan REGEXP '^K[0-9]+$'";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            int next = 1;
+            if (rs.next()) {
+                next = rs.getInt("max_no") + 1;
+            }
+            return String.format("K%02d", next);
+        }
+    }
+
+    @Override
+    public List<Kendaraan> findAll() throws SQLException {
+        List<Kendaraan> daftar = new ArrayList<>();
+        String sql = "SELECT id_kendaraan, nama, plat, kapasitas_angkut, tersedia "
+                + "FROM kendaraan ORDER BY id_kendaraan ASC";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Kendaraan k = new Kendaraan(
+                        rs.getString("id_kendaraan"),
+                        rs.getString("nama"),
+                        rs.getString("plat"),
+                        rs.getDouble("kapasitas_angkut")
+                );
+                k.setTersedia(rs.getBoolean("tersedia"));
+                daftar.add(k);
+            }
+        }
+        return daftar;
+    }
+
+    @Override
+    public void insert(Kendaraan kendaraan) throws SQLException {
+        if (kendaraan == null) {
+            throw new IllegalArgumentException("Data kendaraan tidak boleh kosong.");
+        }
+        String nama = kendaraan.getNama() == null ? "" : kendaraan.getNama().trim();
+        String plat = kendaraan.getPlat() == null ? "" : kendaraan.getPlat().trim().toUpperCase();
+        if (nama.isEmpty() || plat.isEmpty()) {
+            throw new IllegalArgumentException("Nama kendaraan dan nomor plat wajib diisi.");
+        }
+        if (!Double.isFinite(kendaraan.getKapasitasAngkut()) || kendaraan.getKapasitasAngkut() <= 0) {
+            throw new IllegalArgumentException("Kapasitas angkut harus lebih besar dari 0.");
+        }
+
+        String idKendaraan = (kendaraan.getIdKendaraan() == null || kendaraan.getIdKendaraan().isBlank())
+                ? generateNextId()
+                : kendaraan.getIdKendaraan().trim();
+
+        String sql = "INSERT INTO kendaraan (id_kendaraan, nama, plat, kapasitas_angkut, tersedia) "
+                + "VALUES (?, ?, ?, ?, ?)";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idKendaraan);
+            ps.setString(2, nama);
+            ps.setString(3, plat);
+            ps.setDouble(4, kendaraan.getKapasitasAngkut());
+            ps.setBoolean(5, kendaraan.isTersedia());
+            ps.executeUpdate();
+        } catch (SQLIntegrityConstraintViolationException e) {
+            throw new SQLException("Nomor plat '" + plat + "' sudah terdaftar.", e);
+        }
+    }
+
+    @Override
+    public void update(Kendaraan kendaraan) throws SQLException {
+        if (kendaraan == null || kendaraan.getIdKendaraan() == null || kendaraan.getIdKendaraan().isBlank()) {
+            throw new IllegalArgumentException("ID kendaraan wajib diisi untuk pembaruan.");
+        }
+        String nama = kendaraan.getNama() == null ? "" : kendaraan.getNama().trim();
+        String plat = kendaraan.getPlat() == null ? "" : kendaraan.getPlat().trim().toUpperCase();
+        if (nama.isEmpty() || plat.isEmpty()) {
+            throw new IllegalArgumentException("Nama kendaraan dan nomor plat wajib diisi.");
+        }
+        if (!Double.isFinite(kendaraan.getKapasitasAngkut()) || kendaraan.getKapasitasAngkut() <= 0) {
+            throw new IllegalArgumentException("Kapasitas angkut harus lebih besar dari 0.");
+        }
+
+        String sql = "UPDATE kendaraan SET nama = ?, plat = ?, kapasitas_angkut = ?, tersedia = ? "
+                + "WHERE id_kendaraan = ?";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, nama);
+            ps.setString(2, plat);
+            ps.setDouble(3, kendaraan.getKapasitasAngkut());
+            ps.setBoolean(4, kendaraan.isTersedia());
+            ps.setString(5, kendaraan.getIdKendaraan().trim());
+
+            if (ps.executeUpdate() == 0) {
+                throw new SQLException("Data kendaraan tidak ditemukan: " + kendaraan.getIdKendaraan());
+            }
+        } catch (SQLIntegrityConstraintViolationException e) {
+            throw new SQLException("Nomor plat '" + plat + "' sudah digunakan kendaraan lain.", e);
+        }
+    }
+
+    @Override
+    public void delete(String idKendaraan) throws SQLException {
+        if (idKendaraan == null || idKendaraan.isBlank()) {
+            throw new IllegalArgumentException("ID kendaraan wajib diisi.");
+        }
+        String id = idKendaraan.trim();
+
+        String cekStatus = "SELECT tersedia FROM kendaraan WHERE id_kendaraan = ?";
+        String cekPenugasan = "SELECT COUNT(*) FROM penugasan_pengangkutan WHERE id_kendaraan = ?";
+        String sqlDelete = "DELETE FROM kendaraan WHERE id_kendaraan = ?";
+
+        try (Connection conn = DatabaseConnection.open()) {
+            try (PreparedStatement psStatus = conn.prepareStatement(cekStatus)) {
+                psStatus.setString(1, id);
+                try (ResultSet rs = psStatus.executeQuery()) {
+                    if (!rs.next()) {
+                        throw new SQLException("Data kendaraan tidak ditemukan: " + id);
+                    }
+                    if (!rs.getBoolean("tersedia")) {
+                        throw new SQLException("Kendaraan tidak dapat dihapus karena sedang dipakai bertugas.");
+                    }
+                }
+            }
+
+            try (PreparedStatement psRef = conn.prepareStatement(cekPenugasan)) {
+                psRef.setString(1, id);
+                try (ResultSet rs = psRef.executeQuery()) {
+                    if (rs.next() && rs.getInt(1) > 0) {
+                        throw new SQLException("Kendaraan tidak dapat dihapus karena memiliki riwayat penugasan.");
+                    }
+                }
+            }
+
+            try (PreparedStatement psDel = conn.prepareStatement(sqlDelete)) {
+                psDel.setString(1, id);
+                psDel.executeUpdate();
+            }
+        }
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\mysql\MysqlLaporanDAO.java =====
+package smartwaste.dao.mysql;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import smartwaste.config.DatabaseConnection;
+import smartwaste.dao.LaporanDAO;
+import smartwaste.model.LaporanKapasitas;
+import smartwaste.model.LokasiPenampungan;
+import smartwaste.model.PengurusBlok;
+
+public final class MysqlLaporanDAO implements LaporanDAO {
+
+    public String generateNextId() throws SQLException {
+        String sql = "SELECT MAX(CAST(SUBSTRING(id_laporan, 3) AS UNSIGNED)) AS max_no "
+                + "FROM laporan_kapasitas WHERE id_laporan REGEXP '^LP[0-9]+$'";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            int next = 1;
+            if (rs.next()) {
+                next = rs.getInt("max_no") + 1;
+            }
+            return String.format("LP%03d", next);
+        }
+    }
+
+    @Override
+    public void insert(LaporanKapasitas laporan) throws SQLException {
+        if (laporan == null || laporan.getPelapor() == null) {
+            throw new IllegalArgumentException("Data laporan dan pelapor wajib diisi.");
+        }
+        laporan.validasiLaporan();
+
+        String idLaporan = (laporan.getIdLaporan() == null || laporan.getIdLaporan().isBlank())
+                ? generateNextId()
+                : laporan.getIdLaporan().trim();
+
+        String sql = "INSERT INTO laporan_kapasitas "
+                + "(id_laporan, id_lokasi, id_pelapor, kapasitas, catatan, tanggal_laporan, status) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?)";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idLaporan);
+            ps.setString(2, laporan.getLokasi().getIdLokasi());
+            ps.setString(3, laporan.getPelapor().getId());
+            ps.setInt(4, laporan.getKapasitas());
+
+            String catatan = laporan.getCatatan();
+            if (catatan == null || catatan.isBlank()) {
+                ps.setNull(5, Types.VARCHAR);
+            } else {
+                ps.setString(5, catatan.trim());
+            }
+
+            LocalDateTime waktu = laporan.getTanggalLaporan() != null
+                    ? laporan.getTanggalLaporan()
+                    : LocalDateTime.now();
+            ps.setTimestamp(6, Timestamp.valueOf(waktu));
+            ps.setString(7, laporan.getStatus().name());
+
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public List<LaporanKapasitas> findByPelapor(String idPelapor) throws SQLException {
+        List<LaporanKapasitas> daftar = new ArrayList<>();
+        if (idPelapor == null || idPelapor.isBlank()) {
+            return daftar;
+        }
+
+        String sql = "SELECT l.id_laporan, l.kapasitas, l.catatan, l.tanggal_laporan, l.status, "
+                + "lok.id_lokasi, lok.nama_blok, lok.jenis_sampah, "
+                + "u.id_pengguna, u.nama, u.username, u.password, u.id_blok_tanggung_jawab "
+                + "FROM laporan_kapasitas l "
+                + "JOIN lokasi_penampungan lok ON l.id_lokasi = lok.id_lokasi "
+                + "JOIN pengguna u ON l.id_pelapor = u.id_pengguna "
+                + "WHERE l.id_pelapor = ? "
+                + "ORDER BY l.tanggal_laporan DESC, l.id_laporan DESC";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idPelapor.trim());
+
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    daftar.add(mapRowToLaporan(rs));
+                }
+            }
+        }
+        return daftar;
+    }
+
+    @Override
+    public List<LaporanKapasitas> findLatestByLocation() throws SQLException {
+        List<LaporanKapasitas> daftar = new ArrayList<>();
+        String sql = "SELECT l.id_laporan, l.kapasitas, l.catatan, l.tanggal_laporan, l.status, "
+                + "lok.id_lokasi, lok.nama_blok, lok.jenis_sampah, "
+                + "u.id_pengguna, u.nama, u.username, u.password, u.id_blok_tanggung_jawab "
+                + "FROM laporan_kapasitas l "
+                + "JOIN lokasi_penampungan lok ON l.id_lokasi = lok.id_lokasi "
+                + "JOIN pengguna u ON l.id_pelapor = u.id_pengguna "
+                + "WHERE NOT EXISTS ("
+                + "    SELECT 1 FROM laporan_kapasitas l2 "
+                + "    WHERE l2.id_lokasi = l.id_lokasi "
+                + "      AND (l2.tanggal_laporan > l.tanggal_laporan "
+                + "           OR (l2.tanggal_laporan = l.tanggal_laporan AND l2.id_laporan > l.id_laporan))"
+                + ") "
+                + "ORDER BY l.kapasitas DESC, l.tanggal_laporan DESC, lok.id_lokasi ASC";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                daftar.add(mapRowToLaporan(rs));
+            }
+        }
+        return daftar;
+    }
+
+    @Override
+    public void markReviewed(String idLaporan) throws SQLException {
+        if (idLaporan == null || idLaporan.isBlank()) {
+            throw new IllegalArgumentException("ID laporan wajib diisi.");
+        }
+
+        String sql = "UPDATE laporan_kapasitas SET status = 'DIPERIKSA' WHERE id_laporan = ?";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idLaporan.trim());
+            if (ps.executeUpdate() == 0) {
+                throw new SQLException("Data laporan tidak ditemukan: " + idLaporan);
+            }
+        }
+    }
+
+    @Override
+    public List<LaporanKapasitas> findHistory(LocalDateTime from, LocalDateTime until, String idLokasi) throws SQLException {
+        // TODO [ANGGOTA 3]: SELECT laporan dan pelapor dengan tanggal serta lokasi opsional.
+        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
+        throw new UnsupportedOperationException("LaporanDAO.findHistory belum diimplementasikan.");
+    }
+
+    private LaporanKapasitas mapRowToLaporan(ResultSet rs) throws SQLException {
+        LokasiPenampungan lokasi = new LokasiPenampungan(
+                rs.getString("id_lokasi"),
+                rs.getString("nama_blok"),
+                rs.getString("jenis_sampah")
+        );
+
+        PengurusBlok pelapor = new PengurusBlok(
+                rs.getString("id_pengguna"),
+                rs.getString("nama"),
+                rs.getString("username"),
+                rs.getString("password"),
+                rs.getString("id_blok_tanggung_jawab")
+        );
+
+        Timestamp ts = rs.getTimestamp("tanggal_laporan");
+        LocalDateTime tanggal = ts != null ? ts.toLocalDateTime() : LocalDateTime.now();
+
+        LaporanKapasitas laporan = new LaporanKapasitas(
+                rs.getString("id_laporan"),
+                lokasi,
+                pelapor,
+                rs.getInt("kapasitas"),
+                tanggal,
+                rs.getString("catatan")
+        );
+
+        if ("DIPERIKSA".equalsIgnoreCase(rs.getString("status"))) {
+            laporan.tandaiDiperiksa();
+        }
+        return laporan;
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\mysql\MysqlLokasiDAO.java =====
+package smartwaste.dao.mysql;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import smartwaste.config.DatabaseConnection;
+import smartwaste.dao.LokasiDAO;
+import smartwaste.model.LokasiPenampungan;
+
+public final class MysqlLokasiDAO implements LokasiDAO {
+
+    public String generateNextId() throws SQLException {
+        String sql = "SELECT MAX(CAST(SUBSTRING(id_lokasi, 2) AS UNSIGNED)) AS max_no "
+                + "FROM lokasi_penampungan WHERE id_lokasi REGEXP '^L[0-9]+$'";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            int next = 1;
+            if (rs.next()) {
+                next = rs.getInt("max_no") + 1;
+            }
+            return String.format("L%02d", next);
+        }
+    }
+
+    @Override
+    public List<LokasiPenampungan> findAll() throws SQLException {
+        List<LokasiPenampungan> daftar = new ArrayList<>();
+        String sql = "SELECT id_lokasi, nama_blok, jenis_sampah "
+                + "FROM lokasi_penampungan ORDER BY id_lokasi ASC";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                daftar.add(new LokasiPenampungan(
+                        rs.getString("id_lokasi"),
+                        rs.getString("nama_blok"),
+                        rs.getString("jenis_sampah")
+                ));
+            }
+        }
+        return daftar;
+    }
+
+    @Override
+    public void insert(LokasiPenampungan lokasi) throws SQLException {
+        if (lokasi == null) {
+            throw new IllegalArgumentException("Data lokasi tidak boleh kosong.");
+        }
+        String namaBlok = lokasi.getNamaBlok() == null ? "" : lokasi.getNamaBlok().trim();
+        String jenisSampah = lokasi.getJenisSampah() == null ? "" : lokasi.getJenisSampah().trim();
+        if (namaBlok.isEmpty() || jenisSampah.isEmpty()) {
+            throw new IllegalArgumentException("Nama blok dan jenis sampah wajib diisi.");
+        }
+
+        String idLokasi = (lokasi.getIdLokasi() == null || lokasi.getIdLokasi().isBlank())
+                ? generateNextId()
+                : lokasi.getIdLokasi().trim();
+
+        String sql = "INSERT INTO lokasi_penampungan (id_lokasi, nama_blok, jenis_sampah) VALUES (?, ?, ?)";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idLokasi);
+            ps.setString(2, namaBlok);
+            ps.setString(3, jenisSampah);
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public void update(LokasiPenampungan lokasi) throws SQLException {
+        if (lokasi == null || lokasi.getIdLokasi() == null || lokasi.getIdLokasi().isBlank()) {
+            throw new IllegalArgumentException("ID lokasi wajib diisi untuk pembaruan.");
+        }
+        String namaBlok = lokasi.getNamaBlok() == null ? "" : lokasi.getNamaBlok().trim();
+        String jenisSampah = lokasi.getJenisSampah() == null ? "" : lokasi.getJenisSampah().trim();
+        if (namaBlok.isEmpty() || jenisSampah.isEmpty()) {
+            throw new IllegalArgumentException("Nama blok dan jenis sampah wajib diisi.");
+        }
+
+        String sql = "UPDATE lokasi_penampungan SET nama_blok = ?, jenis_sampah = ? WHERE id_lokasi = ?";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, namaBlok);
+            ps.setString(2, jenisSampah);
+            ps.setString(3, lokasi.getIdLokasi().trim());
+
+            if (ps.executeUpdate() == 0) {
+                throw new SQLException("Data lokasi tidak ditemukan: " + lokasi.getIdLokasi());
+            }
+        }
+    }
+
+    @Override
+    public void delete(String idLokasi) throws SQLException {
+        if (idLokasi == null || idLokasi.isBlank()) {
+            throw new IllegalArgumentException("ID lokasi wajib diisi.");
+        }
+        String id = idLokasi.trim();
+
+        String cekPengurus = "SELECT COUNT(*) FROM pengguna WHERE id_blok_tanggung_jawab = ?";
+        String cekLaporan = "SELECT COUNT(*) FROM laporan_kapasitas WHERE id_lokasi = ?";
+        String cekPenugasan = "SELECT COUNT(*) FROM penugasan_pengangkutan WHERE id_lokasi = ?";
+        String sqlDelete = "DELETE FROM lokasi_penampungan WHERE id_lokasi = ?";
+
+        try (Connection conn = DatabaseConnection.open()) {
+            if (hitungReferensi(conn, cekPengurus, id) > 0) {
+                throw new SQLException("Lokasi tidak dapat dihapus karena masih memiliki pengurus blok.");
+            }
+            if (hitungReferensi(conn, cekLaporan, id) > 0) {
+                throw new SQLException("Lokasi tidak dapat dihapus karena sudah memiliki riwayat laporan.");
+            }
+            if (hitungReferensi(conn, cekPenugasan, id) > 0) {
+                throw new SQLException("Lokasi tidak dapat dihapus karena sudah tercatat pada penugasan.");
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(sqlDelete)) {
+                ps.setString(1, id);
+                if (ps.executeUpdate() == 0) {
+                    throw new SQLException("Data lokasi tidak ditemukan: " + id);
+                }
+            }
+        }
+    }
+
+    public Map<String, String> findPenanggungJawabByLokasi() throws SQLException {
+        Map<String, String> map = new HashMap<>();
+        String sql = "SELECT id_blok_tanggung_jawab, username FROM pengguna "
+                + "WHERE role = 'PENGURUS' AND id_blok_tanggung_jawab IS NOT NULL";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                map.put(rs.getString("id_blok_tanggung_jawab"), rs.getString("username"));
+            }
+        }
+        return map;
+    }
+
+    public void aturPenanggungJawab(String idLokasi, String usernamePengurus) throws SQLException {
+        String id = idLokasi.trim();
+        try (Connection conn = DatabaseConnection.open()) {
+            if (usernamePengurus == null || usernamePengurus.isBlank() || "â€”".equals(usernamePengurus.trim())) {
+                String clearSql = "UPDATE pengguna SET id_blok_tanggung_jawab = NULL "
+                        + "WHERE id_blok_tanggung_jawab = ? AND role = 'PENGURUS'";
+                try (PreparedStatement ps = conn.prepareStatement(clearSql)) {
+                    ps.setString(1, id);
+                    ps.executeUpdate();
+                }
+                return;
+            }
+
+            String uname = usernamePengurus.trim();
+            String cekUser = "SELECT id_pengguna FROM pengguna WHERE username = ? AND role = 'PENGURUS'";
+            try (PreparedStatement psCek = conn.prepareStatement(cekUser)) {
+                psCek.setString(1, uname);
+                try (ResultSet rs = psCek.executeQuery()) {
+                    if (!rs.next()) {
+                        throw new SQLException("Username pengurus '" + uname + "' tidak ditemukan atau bukan role PENGURUS.");
+                    }
+                }
+            }
+
+            String clearOld = "UPDATE pengguna SET id_blok_tanggung_jawab = NULL "
+                    + "WHERE id_blok_tanggung_jawab = ? AND role = 'PENGURUS'";
+            try (PreparedStatement psClear = conn.prepareStatement(clearOld)) {
+                psClear.setString(1, id);
+                psClear.executeUpdate();
+            }
+
+            String assignNew = "UPDATE pengguna SET id_blok_tanggung_jawab = ? "
+                    + "WHERE username = ? AND role = 'PENGURUS'";
+            try (PreparedStatement psAssign = conn.prepareStatement(assignNew)) {
+                psAssign.setString(1, id);
+                psAssign.setString(2, uname);
+                psAssign.executeUpdate();
+            }
+        }
+    }
+
+    private int hitungReferensi(Connection conn, String sql, String id) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\mysql\MysqlPenggunaDAO.java =====
+package smartwaste.dao.mysql;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import smartwaste.config.DatabaseConnection;
+import smartwaste.dao.PenggunaDAO;
+import smartwaste.model.*;
+
+public final class MysqlPenggunaDAO implements PenggunaDAO {
+    @Override
+    public Optional<Pengguna> findByUsername(String username) throws SQLException {
+        if (username == null || username.isBlank()) {
+            return Optional.empty();
+        }
+
+        String sql = "SELECT id_pengguna, nama, username, password, role, "
+                + "id_blok_tanggung_jawab, id_petugas, tersedia "
+                + "FROM pengguna WHERE username = ?";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, username.trim());
+
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return Optional.empty();
+                }
+
+                String id = rs.getString("id_pengguna");
+                String nama = rs.getString("nama");
+                String uname = rs.getString("username");
+                String password = rs.getString("password");
+                String role = rs.getString("role");
+
+                if ("ADMIN".equalsIgnoreCase(role)) {
+                    return Optional.of(new Admin(id, nama, uname, password));
+                }
+                if ("PENGURUS".equalsIgnoreCase(role)) {
+                    String idBlok = rs.getString("id_blok_tanggung_jawab");
+                    return Optional.of(new PengurusBlok(id, nama, uname, password, idBlok));
+                }
+                if ("PETUGAS".equalsIgnoreCase(role)) {
+                    String idPetugas = rs.getString("id_petugas");
+                    Petugas petugas = new Petugas(id, nama, uname, password, idPetugas);
+                    petugas.setTersedia(rs.getBoolean("tersedia"));
+                    return Optional.of(petugas);
+                }
+
+                throw new SQLException("Role pengguna tidak dikenali: " + role);
+            }
+        }
+    }
+
+    public String generateNextIdPengguna() throws SQLException {
+        String sql = "SELECT MAX(CAST(SUBSTRING(id_pengguna, 2) AS UNSIGNED)) AS max_no "
+                + "FROM pengguna WHERE id_pengguna REGEXP '^U[0-9]+$'";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            int next = 1;
+            if (rs.next()) {
+                next = rs.getInt("max_no") + 1;
+            }
+            return String.format("U%02d", next);
+        }
+    }
+
+    public String generateNextIdPetugas() throws SQLException {
+        String sql = "SELECT MAX(CAST(SUBSTRING(id_petugas, 2) AS UNSIGNED)) AS max_no "
+                + "FROM pengguna WHERE id_petugas REGEXP '^P[0-9]+$'";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            int next = 1;
+            if (rs.next()) {
+                next = rs.getInt("max_no") + 1;
+            }
+            return String.format("P%02d", next);
+        }
+    }
+
+    @Override
+    public List<Petugas> findAllPetugas() throws SQLException {
+        List<Petugas> daftar = new ArrayList<>();
+        String sql = "SELECT id_pengguna, nama, username, password, id_petugas, tersedia "
+                + "FROM pengguna WHERE role = 'PETUGAS' "
+                + "ORDER BY id_petugas ASC, id_pengguna ASC";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Petugas petugas = new Petugas(
+                        rs.getString("id_pengguna"),
+                        rs.getString("nama"),
+                        rs.getString("username"),
+                        rs.getString("password"),
+                        rs.getString("id_petugas")
+                );
+                petugas.setTersedia(rs.getBoolean("tersedia"));
+                daftar.add(petugas);
+            }
+        }
+        return daftar;
+    }
+
+    @Override
+    public void insertPetugas(Petugas petugas, String password) throws SQLException {
+        if (petugas == null) {
+            throw new IllegalArgumentException("Data petugas tidak boleh kosong.");
+        }
+        String nama = petugas.getNama() == null ? "" : petugas.getNama().trim();
+        String username = petugas.getUsername() == null ? "" : petugas.getUsername().trim();
+        String pass = password == null ? "" : password.trim();
+
+        if (nama.isEmpty() || username.isEmpty() || pass.isEmpty()) {
+            throw new IllegalArgumentException("Nama, username, dan password petugas wajib diisi.");
+        }
+
+        String idPengguna = (petugas.getId() == null || petugas.getId().isBlank())
+                ? generateNextIdPengguna()
+                : petugas.getId().trim();
+        String idPetugas = (petugas.getIdPetugas() == null || petugas.getIdPetugas().isBlank())
+                ? generateNextIdPetugas()
+                : petugas.getIdPetugas().trim();
+
+        String sql = "INSERT INTO pengguna "
+                + "(id_pengguna, nama, username, password, role, id_blok_tanggung_jawab, id_petugas, tersedia) "
+                + "VALUES (?, ?, ?, ?, 'PETUGAS', NULL, ?, ?)";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idPengguna);
+            ps.setString(2, nama);
+            ps.setString(3, username);
+            ps.setString(4, pass);
+            ps.setString(5, idPetugas);
+            ps.setBoolean(6, petugas.isTersedia());
+            ps.executeUpdate();
+        } catch (SQLIntegrityConstraintViolationException e) {
+            throw new SQLException("Username '" + username + "' atau ID petugas sudah digunakan.", e);
+        }
+    }
+
+    @Override
+    public void updatePetugas(Petugas petugas) throws SQLException {
+        if (petugas == null || petugas.getId() == null || petugas.getId().isBlank()) {
+            throw new IllegalArgumentException("ID pengguna petugas wajib diisi untuk pembaruan.");
+        }
+        String nama = petugas.getNama() == null ? "" : petugas.getNama().trim();
+        String username = petugas.getUsername() == null ? "" : petugas.getUsername().trim();
+        if (nama.isEmpty() || username.isEmpty()) {
+            throw new IllegalArgumentException("Nama dan username petugas wajib diisi.");
+        }
+
+        String passwordBaru = petugas.getPassword();
+        boolean ubahPassword = passwordBaru != null && !passwordBaru.isBlank();
+
+        String sql = ubahPassword
+                ? "UPDATE pengguna SET nama = ?, username = ?, password = ?, tersedia = ? "
+                  + "WHERE id_pengguna = ? AND role = 'PETUGAS'"
+                : "UPDATE pengguna SET nama = ?, username = ?, tersedia = ? "
+                  + "WHERE id_pengguna = ? AND role = 'PETUGAS'";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, nama);
+            ps.setString(2, username);
+            if (ubahPassword) {
+                ps.setString(3, passwordBaru.trim());
+                ps.setBoolean(4, petugas.isTersedia());
+                ps.setString(5, petugas.getId().trim());
+            } else {
+                ps.setBoolean(3, petugas.isTersedia());
+                ps.setString(4, petugas.getId().trim());
+            }
+
+            if (ps.executeUpdate() == 0) {
+                throw new SQLException("Data petugas tidak ditemukan: " + petugas.getId());
+            }
+        } catch (SQLIntegrityConstraintViolationException e) {
+            throw new SQLException("Username '" + username + "' sudah digunakan pengguna lain.", e);
+        }
+    }
+
+    @Override
+    public void deletePetugas(String idPengguna) throws SQLException {
+        if (idPengguna == null || idPengguna.isBlank()) {
+            throw new IllegalArgumentException("ID pengguna petugas wajib diisi.");
+        }
+        String id = idPengguna.trim();
+
+        String cekStatus = "SELECT tersedia FROM pengguna WHERE id_pengguna = ? AND role = 'PETUGAS'";
+        String cekPenugasan = "SELECT COUNT(*) FROM penugasan_pengangkutan WHERE id_petugas = ?";
+        String sqlDelete = "DELETE FROM pengguna WHERE id_pengguna = ? AND role = 'PETUGAS'";
+
+        try (Connection conn = DatabaseConnection.open()) {
+            try (PreparedStatement psStatus = conn.prepareStatement(cekStatus)) {
+                psStatus.setString(1, id);
+                try (ResultSet rs = psStatus.executeQuery()) {
+                    if (!rs.next()) {
+                        throw new SQLException("Data petugas tidak ditemukan: " + id);
+                    }
+                    if (!rs.getBoolean("tersedia")) {
+                        throw new SQLException("Petugas tidak dapat dihapus karena sedang bertugas.");
+                    }
+                }
+            }
+
+            try (PreparedStatement psRef = conn.prepareStatement(cekPenugasan)) {
+                psRef.setString(1, id);
+                try (ResultSet rs = psRef.executeQuery()) {
+                    if (rs.next() && rs.getInt(1) > 0) {
+                        throw new SQLException("Petugas tidak dapat dihapus karena memiliki riwayat penugasan.");
+                    }
+                }
+            }
+
+            try (PreparedStatement psDel = conn.prepareStatement(sqlDelete)) {
+                psDel.setString(1, id);
+                psDel.executeUpdate();
+            }
+        }
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\mysql\MysqlPenugasanDAO.java =====
+package smartwaste.dao.mysql;
+
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.List;
+import smartwaste.model.*;
+import smartwaste.dao.PenugasanDAO;
+
+public final class MysqlPenugasanDAO implements PenugasanDAO {
+    @Override
+    public void insert(PenugasanPengangkutan tugas) throws SQLException {
+        // TODO [ANGGOTA 3]: INSERT dan tandai ketersediaan dalam satu transaksi setelah cek konflik.
+        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
+        throw new UnsupportedOperationException("PenugasanDAO.insert belum diimplementasikan.");
+    }
+
+    @Override
+    public List<PenugasanPengangkutan> findActive() throws SQLException {
+        // TODO [ANGGOTA 3]: SELECT tugas dengan status selain SELESAI.
+        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
+        throw new UnsupportedOperationException("PenugasanDAO.findActive belum diimplementasikan.");
+    }
+
+    @Override
+    public List<PenugasanPengangkutan> findByPetugas(String idPengguna) throws SQLException {
+        // TODO [ANGGOTA 3]: SELECT tugas dengan id_petugas milik pengguna.
+        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
+        throw new UnsupportedOperationException("PenugasanDAO.findByPetugas belum diimplementasikan.");
+    }
+
+    @Override
+    public void updateStatus(String idPenugasan, String idPengguna, StatusPenugasan status) throws SQLException {
+        // TODO [ANGGOTA 3]: UPDATE status dan sinkronkan sumber daya dalam satu transaksi. Rollback jika gagal.
+        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
+        throw new UnsupportedOperationException("PenugasanDAO.updateStatus belum diimplementasikan.");
+    }
+
+    @Override
+    public List<PenugasanPengangkutan> findHistory(LocalDateTime from, LocalDateTime until, String idLokasi) throws SQLException {
+        // TODO [ANGGOTA 3]: SELECT penugasan dan relasinya dengan filter tanggal dan lokasi opsional.
+        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
+        throw new UnsupportedOperationException("PenugasanDAO.findHistory belum diimplementasikan.");
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\KendaraanDAO.java =====
+package smartwaste.dao;
+
+import java.sql.SQLException;
+import java.util.List;
+import smartwaste.model.Kendaraan;
+
+public interface KendaraanDAO {
+    List<Kendaraan> findAll() throws SQLException;
+
+    void insert(Kendaraan kendaraan) throws SQLException;
+
+    void update(Kendaraan kendaraan) throws SQLException;
+
+    void delete(String idKendaraan) throws SQLException;
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\LaporanDAO.java =====
+package smartwaste.dao;
+
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.List;
+import smartwaste.model.LaporanKapasitas;
+
+public interface LaporanDAO {
+    void insert(LaporanKapasitas laporan) throws SQLException;
+
+    List<LaporanKapasitas> findByPelapor(String idPelapor) throws SQLException;
+
+    List<LaporanKapasitas> findLatestByLocation() throws SQLException;
+
+    void markReviewed(String idLaporan) throws SQLException;
+
+    List<LaporanKapasitas> findHistory(LocalDateTime from, LocalDateTime until, String idLokasi) throws SQLException;
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\LokasiDAO.java =====
+package smartwaste.dao;
+
+import java.sql.SQLException;
+import java.util.List;
+import smartwaste.model.LokasiPenampungan;
+
+public interface LokasiDAO {
+    List<LokasiPenampungan> findAll() throws SQLException;
+
+    void insert(LokasiPenampungan lokasi) throws SQLException;
+
+    void update(LokasiPenampungan lokasi) throws SQLException;
+
+    void delete(String idLokasi) throws SQLException;
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\PenggunaDAO.java =====
+package smartwaste.dao;
+
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Optional;
+import smartwaste.model.*;
+
+public interface PenggunaDAO {
+    Optional<Pengguna> findByUsername(String username) throws SQLException;
+
+    List<Petugas> findAllPetugas() throws SQLException;
+
+    void insertPetugas(Petugas petugas, String password) throws SQLException;
+
+    void updatePetugas(Petugas petugas) throws SQLException;
+
+    void deletePetugas(String idPengguna) throws SQLException;
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\dao\PenugasanDAO.java =====
+package smartwaste.dao;
+
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.List;
+import smartwaste.model.*;
+
+public interface PenugasanDAO {
+    void insert(PenugasanPengangkutan tugas) throws SQLException;
+
+    List<PenugasanPengangkutan> findActive() throws SQLException;
+
+    List<PenugasanPengangkutan> findByPetugas(String idPengguna) throws SQLException;
+
+    void updateStatus(String idPenugasan, String idPengguna, StatusPenugasan status) throws SQLException;
+
+    List<PenugasanPengangkutan> findHistory(LocalDateTime from, LocalDateTime until, String idLokasi) throws SQLException;
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\Admin.java =====
+package smartwaste.model;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import smartwaste.service.DataStore;
+import javax.swing.SwingUtilities;
+import smartwaste.ui.admin.AdminFrame;
+
+public class Admin extends Pengguna {
+
+    public Admin(String id, String nama, String username, String password) {
+        super(id, nama, username, password);
+    }
+
+    @Override
+    public String getRole() { return "ADMIN"; }
+
+    @Override
+    public void tampilkanDashboard() {
+        SwingUtilities.invokeLater(() -> new AdminFrame(this).setVisible(true));
+    }
+
+    /** Daftar laporan terbaru tiap lokasi, kapasitas tertinggi di atas. */
+    public ArrayList<LaporanKapasitas> lihatRekomendasi() {
+        ArrayList<LaporanKapasitas> hasil = DataStore.getInstance().getLaporanTerbaruSemua();
+        hasil.sort((a, b) -> b.getKapasitas() - a.getKapasitas());
+        return hasil;
+    }
+
+    public void periksaLaporan(LaporanKapasitas laporan) {
+        laporan.tandaiDiperiksa();
+    }
+
+    public PenugasanPengangkutan buatPenugasan(LokasiPenampungan lokasi, Petugas petugas,
+                                               Kendaraan kendaraan, LocalDateTime jadwal) {
+        if (lokasi == null || petugas == null || kendaraan == null || jadwal == null)
+            throw new IllegalArgumentException("Semua isian penugasan wajib diisi.");
+        if (!petugas.isTersedia())
+            throw new IllegalStateException(petugas.getNama() + " sedang bertugas.");
+        if (!kendaraan.isTersedia())
+            throw new IllegalStateException(kendaraan.getNama() + " sedang dipakai.");
+
+        DataStore ds = DataStore.getInstance();
+        PenugasanPengangkutan p = new PenugasanPengangkutan(
+                ds.idPenugasanBaru(), lokasi, petugas, kendaraan, jadwal);
+        ds.getDaftarPenugasan().add(p);
+        return p;
+    }
+
+    // kelolaData(): CRUD lewat DataStore, misalnya:
+    public void tambahLokasi(LokasiPenampungan l) { DataStore.getInstance().getDaftarLokasi().add(l); }
+    public void tambahKendaraan(Kendaraan k)      { DataStore.getInstance().getDaftarKendaraan().add(k); }
+    public void tambahPengguna(Pengguna p)        { DataStore.getInstance().getDaftarPengguna().add(p); }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\Kendaraan.java =====
+package smartwaste.model;
+
+public class Kendaraan {
+    private String idKendaraan;
+    private String nama;
+    private String plat;
+    private double kapasitasAngkut;      // m3
+    private boolean tersedia = true;
+
+    public Kendaraan(String idKendaraan, String nama, String plat, double kapasitasAngkut) {
+        this.idKendaraan = idKendaraan;
+        this.nama = nama;
+        this.plat = plat;
+        this.kapasitasAngkut = kapasitasAngkut;
+    }
+
+    public String getIdKendaraan() { return idKendaraan; }
+    public String getNama() { return nama; }
+    public String getPlat() { return plat; }
+    public double getKapasitasAngkut() { return kapasitasAngkut; }
+    public void setNama(String nama) { this.nama = nama; }
+    public void setPlat(String plat) { this.plat = plat; }
+    public void setKapasitasAngkut(double kapasitasAngkut) {
+        if (!Double.isFinite(kapasitasAngkut) || kapasitasAngkut <= 0) {
+            throw new IllegalArgumentException("Kapasitas angkut harus lebih besar dari nol.");
+        }
+        this.kapasitasAngkut = kapasitasAngkut;
+    }
+
+    public boolean isTersedia() { return tersedia; }
+    public void setTersedia(boolean tersedia) { this.tersedia = tersedia; }
+
+    public String tampilkanInfo() {
+        return nama + " (" + plat + ", " + kapasitasAngkut + " m3) - "
+                + (tersedia ? "Tersedia" : "Dipakai");
+    }
+
+    @Override
+    public String toString() { return nama; }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\LaporanKapasitas.java =====
+package smartwaste.model;
+
+import java.time.LocalDateTime;
+
+public class LaporanKapasitas {
+    private String idLaporan;
+    private LokasiPenampungan lokasi;
+    private PengurusBlok pelapor;
+    private int kapasitas;               // 0 - 100 (persen)
+    private LocalDateTime tanggalLaporan;
+    private StatusLaporan status;
+    private final String catatan;
+
+    public LaporanKapasitas(String idLaporan, LokasiPenampungan lokasi, PengurusBlok pelapor,
+                            int kapasitas, LocalDateTime tanggalLaporan) {
+        this(idLaporan, lokasi, pelapor, kapasitas, tanggalLaporan, null);
+    }
+
+    public LaporanKapasitas(String idLaporan, LokasiPenampungan lokasi, PengurusBlok pelapor,
+                            int kapasitas, LocalDateTime tanggalLaporan, String catatan) {
+        this.catatan = catatan;
+        this.idLaporan = idLaporan;
+        this.lokasi = lokasi;
+        this.pelapor = pelapor;
+        this.kapasitas = kapasitas;
+        this.tanggalLaporan = tanggalLaporan;
+        this.status = StatusLaporan.TERKIRIM;
+        validasiLaporan();
+    }
+
+    /** Aturan bisnis: laporan harus punya lokasi dan kapasitas 0-100. */
+    public void validasiLaporan() {
+        if (lokasi == null)
+            throw new IllegalArgumentException("Lokasi wajib dipilih.");
+        if (kapasitas < 0 || kapasitas > 100)
+            throw new IllegalArgumentException("Kapasitas harus 0-100.");
+    }
+
+    public void tandaiDiperiksa() { this.status = StatusLaporan.DIPERIKSA; }
+
+    public String getIdLaporan() { return idLaporan; }
+    public LokasiPenampungan getLokasi() { return lokasi; }
+    public PengurusBlok getPelapor() { return pelapor; }
+    public int getKapasitas() { return kapasitas; }
+    public LocalDateTime getTanggalLaporan() { return tanggalLaporan; }
+    public String getCatatan() { return catatan; }
+    public StatusLaporan getStatus() { return status; }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\LokasiPenampungan.java =====
+package smartwaste.model;
+
+public class LokasiPenampungan {
+    private String idLokasi;
+    private String namaBlok;
+    private String jenisSampah;
+
+    public LokasiPenampungan(String idLokasi, String namaBlok, String jenisSampah) {
+        this.idLokasi = idLokasi;
+        this.namaBlok = namaBlok;
+        this.jenisSampah = jenisSampah;
+    }
+
+    public String getIdLokasi() { return idLokasi; }
+    public String getNamaBlok() { return namaBlok; }
+    public String getJenisSampah() { return jenisSampah; }
+
+    public void ubahDataLokasi(String namaBlok, String jenisSampah) {
+        this.namaBlok = namaBlok;
+        this.jenisSampah = jenisSampah;
+    }
+
+    @Override
+    public String toString() { return namaBlok; }   // agar tampil rapi di JComboBox
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\Pengguna.java =====
+package smartwaste.model;
+
+/** Kelas abstrak: induk dari Admin, PengurusBlok, dan Petugas. */
+public abstract class Pengguna {
+    private String id;
+    private String nama;
+    private String username;
+    private String password;
+
+    public Pengguna(String id, String nama, String username, String password) {
+        this.id = id;
+        this.nama = nama;
+        this.username = username;
+        this.password = password;
+    }
+
+    public String getId() { return id; }
+    public String getNama() { return nama; }
+    public void setNama(String nama) { this.nama = nama; }
+    public String getUsername() { return username; }
+    public void setUsername(String username) { this.username = username; }
+
+    /** Dipanggil AuthService: true jika username dan password cocok. */
+    public boolean login(String username, String password) {
+        return this.username.equals(username) && this.password.equals(password);
+    }
+
+    public void logout() {
+        System.out.println(nama + " keluar dari sistem.");
+    }
+
+    public abstract String getRole();
+
+    /** Polymorphism: tiap peran membuka dashboard yang berbeda. */
+    public abstract void tampilkanDashboard();
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\PengurusBlok.java =====
+package smartwaste.model;
+
+import java.time.LocalDateTime;
+import smartwaste.service.DataStore;
+import javax.swing.SwingUtilities;
+import smartwaste.ui.pengurus.PengurusFrame;
+
+public class PengurusBlok extends Pengguna {
+    private String idBlokTanggungJawab;   // = idLokasi milik pengurus ini
+
+    public PengurusBlok(String id, String nama, String username, String password,
+                        String idBlokTanggungJawab) {
+        super(id, nama, username, password);
+        this.idBlokTanggungJawab = idBlokTanggungJawab;
+    }
+
+    public String getIdBlokTanggungJawab() { return idBlokTanggungJawab; }
+
+    @Override
+    public String getRole() { return "PENGURUS"; }
+
+    @Override
+    public void tampilkanDashboard() {
+        SwingUtilities.invokeLater(() -> new PengurusFrame(this).setVisible(true));
+    }
+
+    public LaporanKapasitas kirimLaporan(LokasiPenampungan lokasi, int kapasitas) {
+        if (lokasi == null || !lokasi.getIdLokasi().equals(idBlokTanggungJawab))
+            throw new IllegalStateException("Anda hanya boleh melapor untuk blok Anda sendiri.");
+
+        DataStore ds = DataStore.getInstance();
+        LaporanKapasitas laporan = new LaporanKapasitas(
+                ds.idLaporanBaru(), lokasi, this, kapasitas, LocalDateTime.now());
+        ds.getDaftarLaporan().add(laporan);
+        return laporan;
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\PenugasanPengangkutan.java =====
+package smartwaste.model;
+
+import java.time.LocalDateTime;
+
+public class PenugasanPengangkutan {
+    private String idPenugasan;
+    private LokasiPenampungan lokasi;
+    private Petugas petugas;
+    private Kendaraan kendaraan;
+    private LocalDateTime jadwal;
+    private StatusPenugasan status;
+    private LocalDateTime waktuSelesai;
+
+    public PenugasanPengangkutan(String idPenugasan, LokasiPenampungan lokasi, Petugas petugas,
+                                 Kendaraan kendaraan, LocalDateTime jadwal) {
+        this(idPenugasan, lokasi, petugas, kendaraan, jadwal, StatusPenugasan.DITUGASKAN, null);
+        petugas.setTersedia(false);
+        kendaraan.setTersedia(false);
+    }
+
+    public static PenugasanPengangkutan riwayatSelesai(String id, LokasiPenampungan lokasi,
+            Petugas petugas, Kendaraan kendaraan, LocalDateTime jadwal, LocalDateTime waktuSelesai) {
+        return new PenugasanPengangkutan(id, lokasi, petugas, kendaraan, jadwal,
+                StatusPenugasan.SELESAI, waktuSelesai);
+    }
+
+    private PenugasanPengangkutan(String idPenugasan, LokasiPenampungan lokasi, Petugas petugas,
+            Kendaraan kendaraan, LocalDateTime jadwal, StatusPenugasan status, LocalDateTime waktuSelesai) {
+        this.idPenugasan = idPenugasan;
+        this.lokasi = lokasi;
+        this.petugas = petugas;
+        this.kendaraan = kendaraan;
+        this.jadwal = jadwal;
+        this.status = status;
+        this.waktuSelesai = waktuSelesai;
+    }
+
+    /** Maju satu langkah. Saat SELESAI, petugas dan kendaraan dibebaskan lagi. */
+    public void ubahStatus() {
+        if (status == StatusPenugasan.SELESAI)
+            throw new IllegalStateException("Penugasan sudah selesai.");
+        status = status.berikutnya();
+        if (status == StatusPenugasan.SELESAI) {
+            waktuSelesai = LocalDateTime.now();
+            petugas.setTersedia(true);
+            kendaraan.setTersedia(true);
+        }
+    }
+
+    public String getIdPenugasan() { return idPenugasan; }
+    public LokasiPenampungan getLokasi() { return lokasi; }
+    public Petugas getPetugas() { return petugas; }
+    public Kendaraan getKendaraan() { return kendaraan; }
+    public LocalDateTime getJadwal() { return jadwal; }
+    public StatusPenugasan getStatus() { return status; }
+    public LocalDateTime getWaktuSelesai() { return waktuSelesai; }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\Petugas.java =====
+package smartwaste.model;
+
+import java.util.ArrayList;
+import smartwaste.service.DataStore;
+import javax.swing.SwingUtilities;
+import smartwaste.ui.petugas.PetugasFrame;
+
+public class Petugas extends Pengguna {
+    private String idPetugas;
+    private boolean tersedia = true;
+
+    public Petugas(String id, String nama, String username, String password, String idPetugas) {
+        super(id, nama, username, password);
+        this.idPetugas = idPetugas;
+    }
+
+    public String getIdPetugas() { return idPetugas; }
+    public boolean isTersedia() { return tersedia; }
+    public void setTersedia(boolean tersedia) { this.tersedia = tersedia; }
+
+    @Override
+    public String getRole() { return "PETUGAS"; }
+
+    @Override
+    public void tampilkanDashboard() {
+        SwingUtilities.invokeLater(() -> new PetugasFrame(this).setVisible(true));
+    }
+
+    /** Hanya tugas milik petugas ini. */
+    public ArrayList<PenugasanPengangkutan> lihatTugas() {
+        return DataStore.getInstance().getPenugasanPetugas(this);
+    }
+
+    public void ubahStatus(PenugasanPengangkutan tugas) {
+        if (tugas.getPetugas() != this)
+            throw new IllegalStateException("Ini bukan tugas Anda.");
+        tugas.ubahStatus();
+    }
+
+    @Override
+    public String toString() { return getNama(); }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\Prioritas.java =====
+package smartwaste.model;
+
+public enum Prioritas {
+    TINGGI("Tinggi"), SEDANG("Sedang"), RENDAH("Rendah");
+
+    private final String label;
+    Prioritas(String label) { this.label = label; }
+    public String getLabel() { return label; }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\PrioritasPengangkutan.java =====
+package smartwaste.model;
+
+/** Aturan rule-based: 90-100 = Tinggi, 60-89 = Sedang, di bawah 60 = Rendah. */
+public class PrioritasPengangkutan {
+    private int batasTinggi = 90;
+    private int batasSedang = 60;
+
+    public Prioritas hitungPrioritas(int kapasitas) {
+        if (kapasitas >= batasTinggi) return Prioritas.TINGGI;
+        if (kapasitas >= batasSedang) return Prioritas.SEDANG;
+        return Prioritas.RENDAH;
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\StatusLaporan.java =====
+package smartwaste.model;
+
+public enum StatusLaporan {
+    TERKIRIM("Terkirim"), DIPERIKSA("Diperiksa");
+
+    private final String label;
+    StatusLaporan(String label) { this.label = label; }
+    public String getLabel() { return label; }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\model\StatusPenugasan.java =====
+package smartwaste.model;
+
+public enum StatusPenugasan {
+    DITUGASKAN("Ditugaskan"),
+    OTW("Menuju Lokasi (OTW)"),
+    BERLANGSUNG("Berlangsung"),
+    SELESAI("Selesai");
+
+    private final String label;
+    StatusPenugasan(String label) { this.label = label; }
+    public String getLabel() { return label; }
+
+    /** Urutan: Ditugaskan -> OTW -> Berlangsung -> Selesai */
+    public StatusPenugasan berikutnya() {
+        if (this == SELESAI) return this;
+        return values()[ordinal() + 1];
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\service\AuthService.java =====
+package smartwaste.service;
+
+import java.sql.SQLException;
+import java.util.Optional;
+import smartwaste.dao.PenggunaDAO;
+import smartwaste.dao.mysql.MysqlPenggunaDAO;
+import smartwaste.model.Pengguna;
+
+/** "Satpam": mencocokkan username/password lewat PenggunaDAO (null jika gagal). */
+public class AuthService {
+    private final PenggunaDAO penggunaDAO;
+
+    public AuthService() {
+        this(new MysqlPenggunaDAO());
+    }
+
+    public AuthService(PenggunaDAO penggunaDAO) {
+        this.penggunaDAO = penggunaDAO;
+    }
+
+    public Pengguna authenticate(String username, String password) throws SQLException {
+        if (username == null || username.isBlank() || password == null || password.isEmpty()) {
+            return null;
+        }
+        String bersih = username.trim();
+        Optional<Pengguna> hasil = penggunaDAO.findByUsername(bersih);
+        if (hasil.isPresent() && hasil.get().login(bersih, password)) {
+            return hasil.get();
+        }
+        return null;
+    }
+
+    public Pengguna login(String username, String password) {
+        try {
+            return authenticate(username, password);
+        } catch (SQLException error) {
+            System.err.println("Gagal terhubung ke database saat login: " + error.getMessage());
+            return null;
+        }
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\service\DataStore.java =====
+package smartwaste.service;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import smartwaste.model.*;
+
+/** Penyimpanan data sementara (di memori). Satu objek dipakai bersama (Singleton). */
+public class DataStore {
+    private static DataStore instance;
+
+    private ArrayList<Pengguna> daftarPengguna = new ArrayList<>();
+    private ArrayList<LokasiPenampungan> daftarLokasi = new ArrayList<>();
+    private ArrayList<LaporanKapasitas> daftarLaporan = new ArrayList<>();
+    private ArrayList<Kendaraan> daftarKendaraan = new ArrayList<>();
+    private ArrayList<PenugasanPengangkutan> daftarPenugasan = new ArrayList<>();
+    private int noLaporan = 0;
+    private int noPenugasan = 0;
+
+    public static DataStore getInstance() {
+        if (instance == null) instance = new DataStore();
+        return instance;
+    }
+
+    private DataStore() { isiDataAwal(); }
+
+    public ArrayList<Pengguna> getDaftarPengguna() { return daftarPengguna; }
+    public ArrayList<LokasiPenampungan> getDaftarLokasi() { return daftarLokasi; }
+    public ArrayList<LaporanKapasitas> getDaftarLaporan() { return daftarLaporan; }
+    public ArrayList<Kendaraan> getDaftarKendaraan() { return daftarKendaraan; }
+    public ArrayList<PenugasanPengangkutan> getDaftarPenugasan() { return daftarPenugasan; }
+
+    public String idLaporanBaru() { return String.format("LP%03d", ++noLaporan); }
+    public String idPenugasanBaru() { return String.format("TG%03d", ++noPenugasan); }
+
+    public LokasiPenampungan cariLokasi(String idLokasi) {
+        for (LokasiPenampungan l : daftarLokasi)
+            if (l.getIdLokasi().equals(idLokasi)) return l;
+        return null;
+    }
+
+    public LaporanKapasitas getLaporanTerbaru(LokasiPenampungan lokasi) {
+        LaporanKapasitas terbaru = null;
+        for (LaporanKapasitas lp : daftarLaporan) {
+            if (lp.getLokasi() == lokasi &&
+                (terbaru == null || lp.getTanggalLaporan().isAfter(terbaru.getTanggalLaporan())))
+                terbaru = lp;
+        }
+        return terbaru;
+    }
+
+    public ArrayList<LaporanKapasitas> getLaporanTerbaruSemua() {
+        ArrayList<LaporanKapasitas> hasil = new ArrayList<>();
+        for (LokasiPenampungan l : daftarLokasi) {
+            LaporanKapasitas lp = getLaporanTerbaru(l);
+            if (lp != null) hasil.add(lp);
+        }
+        return hasil;
+    }
+
+    public ArrayList<Petugas> getPetugasTersedia() {
+        ArrayList<Petugas> hasil = new ArrayList<>();
+        for (Pengguna p : daftarPengguna)
+            if (p instanceof Petugas && ((Petugas) p).isTersedia()) hasil.add((Petugas) p);
+        return hasil;
+    }
+
+    public ArrayList<Kendaraan> getKendaraanTersedia() {
+        ArrayList<Kendaraan> hasil = new ArrayList<>();
+        for (Kendaraan k : daftarKendaraan) if (k.isTersedia()) hasil.add(k);
+        return hasil;
+    }
+
+    public ArrayList<PenugasanPengangkutan> getPenugasanPetugas(Petugas petugas) {
+        ArrayList<PenugasanPengangkutan> hasil = new ArrayList<>();
+        for (PenugasanPengangkutan t : daftarPenugasan)
+            if (t.getPetugas() == petugas) hasil.add(t);
+        return hasil;
+    }
+
+    /** Data contoh sesuai simulasi di dokumen (A 30%, B 80%, C 95%, D 60%). */
+    private void isiDataAwal() {
+        LokasiPenampungan a = new LokasiPenampungan("L01", "Blok A", "Campuran");
+        LokasiPenampungan b = new LokasiPenampungan("L02", "Blok B", "Campuran");
+        LokasiPenampungan c = new LokasiPenampungan("L03", "Blok C", "Campuran");
+        LokasiPenampungan d = new LokasiPenampungan("L04", "Blok D", "Campuran");
+        daftarLokasi.add(a); daftarLokasi.add(b); daftarLokasi.add(c); daftarLokasi.add(d);
+
+        PengurusBlok pa = new PengurusBlok("U02", "Pengurus A", "bloka01", "123", "L01");
+        PengurusBlok pb = new PengurusBlok("U03", "Pengurus B", "blokb01", "123", "L02");
+        PengurusBlok pc = new PengurusBlok("U04", "Pengurus C", "blokc01", "123", "L03");
+        PengurusBlok pd = new PengurusBlok("U05", "Pengurus D", "blokd01", "123", "L04");
+
+        daftarPengguna.add(new Admin("U01", "Admin Utama", "admin01", "123"));
+        daftarPengguna.add(pa); daftarPengguna.add(pb); daftarPengguna.add(pc); daftarPengguna.add(pd);
+        Petugas p1 = new Petugas("U06", "Petugas 1", "petugas1", "123", "P01");
+        Petugas p2 = new Petugas("U07", "Petugas 2", "petugas2", "123", "P02");
+        daftarPengguna.add(p1);
+        daftarPengguna.add(p2);
+        daftarPengguna.add(new Petugas("U08", "Petugas 3", "petugas3", "123", "P03"));
+
+        daftarKendaraan.add(new Kendaraan("K01", "Truk 1", "D 1234 AB", 3));
+        daftarKendaraan.add(new Kendaraan("K02", "Truk 2", "D 5678 CD", 2));
+
+        LocalDateTime now = LocalDateTime.of(2026, 11, 30, 10, 0);
+        daftarLaporan.add(new LaporanKapasitas(idLaporanBaru(), a, pa, 30, now.minusHours(4)));
+        daftarLaporan.add(new LaporanKapasitas(idLaporanBaru(), b, pb, 80, now.minusHours(3)));
+        daftarLaporan.add(new LaporanKapasitas(idLaporanBaru(), c, pc, 95, now.minusHours(2), "Perlu dijadwalkan"));
+        daftarLaporan.add(new LaporanKapasitas(idLaporanBaru(), d, pd, 60, now.minusDays(1)));
+        daftarLaporan.add(new LaporanKapasitas(idLaporanBaru(), c, pc, 70, now.minusDays(2)));
+        daftarLaporan.add(new LaporanKapasitas(idLaporanBaru(), c, pc, 45, now.minusDays(5)));
+        for (LaporanKapasitas laporan : daftarLaporan) {
+            if (laporan.getKapasitas() <= 70) laporan.tandaiDiperiksa();
+        }
+
+        Kendaraan truk1 = daftarKendaraan.get(0);
+        Kendaraan truk2 = daftarKendaraan.get(1);
+        PenugasanPengangkutan aktif = new PenugasanPengangkutan(idPenugasanBaru(), b, p1, truk1, now.minusHours(2));
+        aktif.ubahStatus();
+        aktif.ubahStatus();
+        daftarPenugasan.add(aktif);
+        daftarPenugasan.add(new PenugasanPengangkutan(idPenugasanBaru(), c, p1, truk1, now));
+        daftarPenugasan.add(PenugasanPengangkutan.riwayatSelesai(idPenugasanBaru(), d, p2, truk2,
+                now.minusDays(3), now.minusDays(3).plusMinutes(45)));
+        daftarPenugasan.add(PenugasanPengangkutan.riwayatSelesai(idPenugasanBaru(), a, p2, truk2,
+                now.minusDays(5), now.minusDays(5).plusHours(1)));
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\admin\AdminFrame.java =====
+package smartwaste.ui.admin;
+
+import java.awt.*;
+import javax.swing.*;
+import smartwaste.model.Admin;
+import smartwaste.model.LokasiPenampungan;
+import static smartwaste.ui.UITheme.*;
+
+public final class AdminFrame extends JFrame {
+    private final CardLayout cards = new CardLayout();
+    private final JPanel pnlKonten = new JPanel(cards);
+    private final DashboardPanel pnlDashboard;
+    private final DataPanel pnlData;
+    private final PenugasanPanel pnlPenugasan;
+
+    public AdminFrame(Admin admin) {
+        super("Dashboard Admin");
+        JPanel root = panel();
+        JPanel menu = panel();
+        menu.add(fields(title("Smart Waste"), admin.getNama(), menu("Dashboard", "dashboard"),
+                menu("Data", "data"), menu("Penugasan", "penugasan"), menu("Riwayat", "riwayat")), BorderLayout.NORTH);
+        menu.add(exit(this), BorderLayout.SOUTH);
+
+        pnlDashboard = new DashboardPanel(admin, this::bukaPenugasanUntukLokasi);
+        pnlData = new DataPanel();
+        pnlPenugasan = new PenugasanPanel();
+
+        pnlKonten.add(pnlDashboard, "dashboard");
+        pnlKonten.add(pnlData, "data");
+        pnlKonten.add(pnlPenugasan, "penugasan");
+        pnlKonten.add(new RiwayatPanel(), "riwayat");
+
+        root.add(menu, BorderLayout.WEST);
+        root.add(pnlKonten, BorderLayout.CENTER);
+        frame(this, root, 1130, 670);
+    }
+
+    void bukaPenugasanUntukLokasi(LokasiPenampungan lokasi) {
+        pnlPenugasan.pilihLokasi(lokasi);
+        cards.show(pnlKonten, "penugasan");
+    }
+
+    private JButton menu(String label, String card) {
+        JButton button = new JButton(label);
+        button.addActionListener(event -> {
+            if ("dashboard".equals(card)) {
+                pnlDashboard.muatData();
+            } else if ("data".equals(card)) {
+                pnlData.muatSemuaData();
+            }
+            cards.show(pnlKonten, card);
+        });
+        return button;
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\admin\DashboardPanel.java =====
+package smartwaste.ui.admin;
+
+import java.awt.*;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+import javax.swing.*;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableCellEditor;
+import javax.swing.table.TableCellRenderer;
+import smartwaste.config.DatabaseConnection;
+import smartwaste.dao.LaporanDAO;
+import smartwaste.dao.PenggunaDAO;
+import smartwaste.dao.mysql.MysqlLaporanDAO;
+import smartwaste.dao.mysql.MysqlPenggunaDAO;
+import smartwaste.model.*;
+import smartwaste.service.DataStore;
+import static smartwaste.ui.UITheme.*;
+
+final class DashboardPanel extends JPanel {
+    private static final Locale LOCALE_ID = Locale.forLanguageTag("id-ID");
+    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd MMM, HH:mm", LOCALE_ID);
+
+    private final Admin admin;
+    private final Consumer<LokasiPenampungan> onBuatTugas;
+    private final LaporanDAO laporanDAO = new MysqlLaporanDAO();
+    private final PenggunaDAO penggunaDAO = new MysqlPenggunaDAO();
+    private final PrioritasPengangkutan calculator = new PrioritasPengangkutan();
+
+    private final JTable tblPrioritas;
+    private final JButton btnBuatTugas = primaryButton("Buat Tugas");
+    private final JButton btnPeriksa = primaryButton("Periksa Laporan");
+    private final JButton btnMuatUlang = new JButton("Muat Ulang");
+
+    private final JLabel lblTotalLaporan = title("0");
+    private final JLabel lblPrioritasTinggi = title("0");
+    private final JLabel lblPetugasTersedia = title("0");
+    private final JLabel lblTugasBerjalan = title("0");
+
+    private List<LaporanKapasitas> daftarLaporanTerbaru = new ArrayList<>();
+
+    DashboardPanel(Admin admin) {
+        this(admin, null);
+    }
+
+    DashboardPanel(Admin admin, Consumer<LokasiPenampungan> onBuatTugas) {
+        super(new BorderLayout(12, 12));
+        this.admin = admin;
+        this.onBuatTugas = onBuatTugas;
+
+        DefaultTableModel model = new DefaultTableModel(
+                new String[]{"Blok", "Kapasitas", "Waktu Lapor", "Prioritas", "Aksi"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return column == 4;
+            }
+        };
+
+        tblPrioritas = new JTable(model);
+        tblPrioritas.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        tblPrioritas.setRowHeight(32);
+        tblPrioritas.setFillsViewportHeight(true);
+        aturRendererTabel();
+
+        JPanel stats = new JPanel(new GridLayout(1, 4, 8, 0));
+        stats.add(fields(lblTotalLaporan, "Laporan terbaru"));
+        stats.add(fields(lblPrioritasTinggi, "Prioritas tinggi"));
+        stats.add(fields(lblPetugasTersedia, "Petugas tersedia"));
+        stats.add(fields(lblTugasBerjalan, "Tugas berjalan"));
+
+        JPanel body = panel();
+        body.add(title("Rekomendasi Prioritas Pengangkutan"), BorderLayout.NORTH);
+        body.add(new JScrollPane(tblPrioritas), BorderLayout.CENTER);
+
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        footer.add(btnBuatTugas);
+        footer.add(btnPeriksa);
+        footer.add(btnMuatUlang);
+        footer.add(new JLabel("Tinggi 90-100% | Sedang 60-89% | Rendah di bawah 60%. Admin tetap menentukan penugasan."));
+        body.add(footer, BorderLayout.SOUTH);
+
+        add(stats, BorderLayout.NORTH);
+        add(body, BorderLayout.CENTER);
+
+        btnBuatTugas.addActionListener(event -> buatTugasDariBarisTerpilih());
+        btnPeriksa.addActionListener(event -> periksa());
+        btnMuatUlang.addActionListener(event -> muatData());
+
+        muatData();
+    }
+
+    private void aturRendererTabel() {
+        tblPrioritas.getColumnModel().getColumn(1).setCellRenderer((table, value, selected, focus, row, column) -> {
+            int percent = (Integer) value;
+            JProgressBar progress = new JProgressBar(0, 100);
+            progress.setValue(percent);
+            progress.setString(percent + "%");
+            progress.setStringPainted(true);
+            return progress;
+        });
+
+        tblPrioritas.getColumnModel().getColumn(3).setCellRenderer(new DefaultTableCellRenderer() {
+            @Override
+            protected void setValue(Object value) {
+                super.setValue(value);
+                setFont(getFont().deriveFont(Font.BOLD));
+                setForeground(switch (String.valueOf(value).toLowerCase(Locale.ROOT)) {
+                    case "tinggi" -> new Color(155, 38, 48);
+                    case "sedang" -> new Color(134, 81, 8);
+                    default -> new Color(19, 110, 89);
+                });
+            }
+        });
+
+        tblPrioritas.getColumnModel().getColumn(4).setCellRenderer(new AksiBuatTugasRenderer());
+        tblPrioritas.getColumnModel().getColumn(4).setCellEditor(new AksiBuatTugasEditor());
+        tblPrioritas.getColumnModel().getColumn(4).setPreferredWidth(120);
+    }
+
+    void muatData() {
+        List<LaporanKapasitas> reports;
+        int petugasTersedia;
+        int tugasBerjalan;
+
+        try {
+            reports = new ArrayList<>(laporanDAO.findLatestByLocation());
+            reports.sort((a, b) -> Integer.compare(b.getKapasitas(), a.getKapasitas()));
+
+            petugasTersedia = (int) penggunaDAO.findAllPetugas().stream()
+                    .filter(Petugas::isTersedia)
+                    .count();
+            tugasBerjalan = hitungTugasBerjalanDb();
+        } catch (SQLException ex) {
+            DataStore data = DataStore.getInstance();
+            reports = admin.lihatRekomendasi();
+            petugasTersedia = data.getPetugasTersedia().size();
+            tugasBerjalan = (int) data.getDaftarPenugasan().stream()
+                    .filter(t -> t.getStatus() != StatusPenugasan.SELESAI)
+                    .count();
+        }
+
+        daftarLaporanTerbaru = reports;
+
+        DefaultTableModel model = (DefaultTableModel) tblPrioritas.getModel();
+        model.setRowCount(0);
+        for (LaporanKapasitas report : reports) {
+            model.addRow(new Object[]{
+                    report.getLokasi(),
+                    report.getKapasitas(),
+                    report.getTanggalLaporan().format(DATE_FORMAT),
+                    calculator.hitungPrioritas(report.getKapasitas()).getLabel(),
+                    "Buat Tugas"
+            });
+        }
+
+        long tinggiCount = reports.stream().filter(r -> r.getKapasitas() >= 90).count();
+        lblTotalLaporan.setText(String.valueOf(reports.size()));
+        lblPrioritasTinggi.setText(String.valueOf(tinggiCount));
+        lblPetugasTersedia.setText(String.valueOf(petugasTersedia));
+        lblTugasBerjalan.setText(String.valueOf(tugasBerjalan));
+    }
+
+    private int hitungTugasBerjalanDb() throws SQLException {
+        String sql = "SELECT COUNT(*) FROM penugasan_pengangkutan WHERE status <> 'SELESAI'";
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getInt(1) : 0;
+        }
+    }
+
+    private void buatTugasDariBarisTerpilih() {
+        int selectedRow = tblPrioritas.getSelectedRow();
+        if (selectedRow < 0 || selectedRow >= daftarLaporanTerbaru.size()) {
+            JOptionPane.showMessageDialog(this,
+                    "Pilih baris lokasi pada tabel prioritas terlebih dahulu.",
+                    "Pilih Lokasi",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        buatTugasUntukBaris(selectedRow);
+    }
+
+    private void buatTugasUntukBaris(int row) {
+        if (row < 0 || row >= daftarLaporanTerbaru.size()) {
+            return;
+        }
+        LokasiPenampungan lokasi = daftarLaporanTerbaru.get(row).getLokasi();
+        if (onBuatTugas != null) {
+            onBuatTugas.accept(lokasi);
+        } else {
+            Window window = SwingUtilities.getWindowAncestor(this);
+            if (window instanceof AdminFrame frame) {
+                frame.bukaPenugasanUntukLokasi(lokasi);
+            }
+        }
+    }
+
+    private void periksa() {
+        int selectedRow = tblPrioritas.getSelectedRow();
+        if (selectedRow < 0 || selectedRow >= daftarLaporanTerbaru.size()) {
+            JOptionPane.showMessageDialog(this,
+                    "Pilih baris laporan pada tabel terlebih dahulu.",
+                    "Pilih Laporan",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        LaporanKapasitas laporan = daftarLaporanTerbaru.get(selectedRow);
+        if (laporan.getStatus() == StatusLaporan.DIPERIKSA) {
+            JOptionPane.showMessageDialog(this,
+                    "Laporan untuk " + laporan.getLokasi().getNamaBlok() + " sudah berstatus DIPERIKSA.",
+                    "Informasi",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        int konfirmasi = JOptionPane.showConfirmDialog(this,
+                "Tandai laporan " + laporan.getLokasi().getNamaBlok()
+                        + " (" + laporan.getKapasitas() + "%) sebagai DIPERIKSA?",
+                "Konfirmasi Pemeriksaan Laporan",
+                JOptionPane.YES_NO_OPTION);
+
+        if (konfirmasi != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        try {
+            laporanDAO.markReviewed(laporan.getIdLaporan());
+            sinkronkanDataStore(laporan.getIdLaporan());
+            muatData();
+            JOptionPane.showMessageDialog(this,
+                    "Status laporan berhasil diperbarui menjadi DIPERIKSA.",
+                    "Berhasil",
+                    JOptionPane.INFORMATION_MESSAGE);
+        } catch (SQLException ex) {
+            JOptionPane.showMessageDialog(this,
+                    "Gagal memperbarui status laporan: " + ex.getMessage(),
+                    "Kesalahan Database",
+                    JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void sinkronkanDataStore(String idLaporan) {
+        for (LaporanKapasitas item : DataStore.getInstance().getDaftarLaporan()) {
+            if (item.getIdLaporan().equals(idLaporan)) {
+                item.tandaiDiperiksa();
+                break;
+            }
+        }
+    }
+
+    private static final class AksiBuatTugasRenderer extends JPanel implements TableCellRenderer {
+        private final JButton btn = primaryButton("Buat Tugas");
+
+        AksiBuatTugasRenderer() {
+            super(new FlowLayout(FlowLayout.CENTER, 0, 2));
+            btn.setMargin(new Insets(2, 10, 2, 10));
+            add(btn);
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            setBackground(isSelected ? table.getSelectionBackground() : table.getBackground());
+            return this;
+        }
+    }
+
+    private final class AksiBuatTugasEditor extends AbstractCellEditor implements TableCellEditor {
+        private final JPanel panel = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 2));
+        private final JButton btn = primaryButton("Buat Tugas");
+        private int editingRow = -1;
+
+        AksiBuatTugasEditor() {
+            btn.setMargin(new Insets(2, 10, 2, 10));
+            panel.add(btn);
+            btn.addActionListener(e -> {
+                int targetRow = editingRow;
+                fireEditingStopped();
+                SwingUtilities.invokeLater(() -> buatTugasUntukBaris(targetRow));
+            });
+        }
+
+        @Override
+        public Component getTableCellEditorComponent(JTable table, Object value, boolean isSelected, int row, int column) {
+            this.editingRow = row;
+            panel.setBackground(table.getSelectionBackground());
+            return panel;
+        }
+
+        @Override
+        public Object getCellEditorValue() {
+            return "Buat Tugas";
+        }
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\admin\DataPanel.java =====
+package smartwaste.ui.admin;
+
+import java.awt.*;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableCellEditor;
+import javax.swing.table.TableCellRenderer;
+import smartwaste.dao.KendaraanDAO;
+import smartwaste.dao.PenggunaDAO;
+import smartwaste.dao.mysql.MysqlKendaraanDAO;
+import smartwaste.dao.mysql.MysqlLokasiDAO;
+import smartwaste.dao.mysql.MysqlPenggunaDAO;
+import smartwaste.model.Kendaraan;
+import smartwaste.model.LokasiPenampungan;
+import smartwaste.model.PengurusBlok;
+import smartwaste.model.Petugas;
+import smartwaste.service.DataStore;
+import static smartwaste.ui.UITheme.*;
+
+final class DataPanel extends JPanel {
+    private final JTabbedPane tabData = new JTabbedPane();
+
+    private final MysqlLokasiDAO lokasiDAO = new MysqlLokasiDAO();
+    private final PenggunaDAO penggunaDAO = new MysqlPenggunaDAO();
+    private final KendaraanDAO kendaraanDAO = new MysqlKendaraanDAO();
+
+    private final JTable tblLokasi = buatTabelData(new String[]{"ID", "Nama Blok", "Jenis Sampah", "Penanggung Jawab", "Aksi"}, 4);
+    private final JTable tblPetugas = buatTabelData(new String[]{"ID", "Nama", "Username", "Status", "Aksi"}, 4);
+    private final JTable tblKendaraan = buatTabelData(new String[]{"ID", "Nama", "Plat", "Kapasitas Angkut", "Status", "Aksi"}, 5);
+
+    private final JTextField txtCariLokasi = buatSearchField("Cari lokasi...");
+    private final JTextField txtCariPetugas = buatSearchField("Cari...");
+    private final JTextField txtCariKendaraan = buatSearchField("Cari...");
+
+    private final JTextField txtNama = new JTextField();
+    private final JComboBox<String> cmbJenis = new JComboBox<>(new String[]{"Campuran", "Organik", "Anorganik"});
+    private final JTextField txtPenanggungJawab = new JTextField();
+
+    private final JTextField txtNamaPetugas = new JTextField();
+    private final JTextField txtUsername = new JTextField();
+    private final JPasswordField txtPassword = new JPasswordField();
+
+    private final JTextField txtNamaKendaraan = new JTextField();
+    private final JTextField txtPlat = new JTextField();
+    private final JTextField txtKapasitas = new JTextField();
+
+    private List<LokasiPenampungan> daftarLokasi = new ArrayList<>();
+    private Map<String, String> mapPenanggungJawab = new HashMap<>();
+    private List<Petugas> daftarPetugas = new ArrayList<>();
+    private List<Kendaraan> daftarKendaraan = new ArrayList<>();
+
+    private String editIdLokasi = null;
+    private Petugas editPetugas = null;
+    private Kendaraan editKendaraan = null;
+
+    DataPanel() {
+        super(new BorderLayout());
+        txtPassword.setToolTipText("Wajib diisi saat tambah baru. Kosongkan saat ubah jika tidak mengganti password.");
+
+        pasangAksiTabel(tblLokasi, 4, "Lokasi");
+        pasangAksiTabel(tblPetugas, 4, "Petugas");
+        pasangAksiTabel(tblKendaraan, 5, "Kendaraan");
+
+        tabData.addTab("Lokasi", tab("Lokasi", tblLokasi, txtCariLokasi,
+                "Nama blok", txtNama,
+                "Jenis sampah", cmbJenis,
+                "Penanggung jawab", txtPenanggungJawab));
+        tabData.addTab("Petugas", tab("Petugas", tblPetugas, txtCariPetugas,
+                "Nama", txtNamaPetugas,
+                "Username", txtUsername,
+                "Password", txtPassword));
+        tabData.addTab("Kendaraan", tab("Kendaraan", tblKendaraan, txtCariKendaraan,
+                "Nama", txtNamaKendaraan,
+                "Plat nomor", txtPlat,
+                "Kapasitas angkut (m3)", txtKapasitas));
+
+        add(tabData, BorderLayout.CENTER);
+        muatSemuaData();
+    }
+
+    private static JTable buatTabelData(String[] columns, int aksiCol) {
+        DefaultTableModel model = new DefaultTableModel(columns, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return column == aksiCol;
+            }
+        };
+        JTable table = new JTable(model);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setRowHeight(32);
+        table.setFillsViewportHeight(true);
+        return table;
+    }
+
+    private static JTextField buatSearchField(String placeholder) {
+        return new JTextField() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                if (getText().isEmpty() && !isFocusOwner()) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                    g2.setColor(Color.GRAY);
+                    g2.setFont(getFont().deriveFont(Font.ITALIC));
+                    FontMetrics fm = g2.getFontMetrics();
+                    int y = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
+                    g2.drawString(placeholder, getInsets().left + 4, y);
+                    g2.dispose();
+                }
+            }
+        };
+    }
+
+    private void pasangAksiTabel(JTable table, int aksiCol, String subject) {
+        table.getColumnModel().getColumn(aksiCol).setCellRenderer(new AksiRowRenderer());
+        table.getColumnModel().getColumn(aksiCol).setCellEditor(new AksiRowEditor(table, subject));
+        table.getColumnModel().getColumn(aksiCol).setPreferredWidth(145);
+        table.getColumnModel().getColumn(aksiCol).setMinWidth(140);
+    }
+
+    private JPanel tab(String name, JTable table, JTextField search, Object... inputs) {
+        JButton btnTambah = primaryButton("+ Tambah");
+        JButton btnSimpan = primaryButton("Simpan");
+        JButton btnBatal = new JButton("Batal");
+
+        JPanel toolbar = new JPanel(new BorderLayout(8, 0));
+        toolbar.add(search, BorderLayout.CENTER);
+        toolbar.add(btnTambah, BorderLayout.EAST);
+
+        JPanel listing = panel();
+        listing.add(toolbar, BorderLayout.NORTH);
+        listing.add(new JScrollPane(table), BorderLayout.CENTER);
+
+        Object[] fields = new Object[inputs.length + 3];
+        fields[0] = title("Form " + name);
+        System.arraycopy(inputs, 0, fields, 1, inputs.length);
+        fields[fields.length - 2] = btnSimpan;
+        fields[fields.length - 1] = btnBatal;
+
+        JPanel content = panel();
+        content.add(listing, BorderLayout.CENTER);
+        JPanel form = fields(fields);
+        form.setPreferredSize(new Dimension(245, 0));
+        content.add(form, BorderLayout.EAST);
+
+        btnTambah.addActionListener(event -> dataAction("+ Tambah", name));
+        btnSimpan.addActionListener(event -> dataAction("Simpan", name));
+        btnBatal.addActionListener(event -> resetForm(name));
+
+        search.addActionListener(event -> dataAction("Cari", name));
+        search.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { dataAction("Cari", name); }
+            @Override public void removeUpdate(DocumentEvent e) { dataAction("Cari", name); }
+            @Override public void changedUpdate(DocumentEvent e) { dataAction("Cari", name); }
+        });
+
+        return content;
+    }
+
+    void muatSemuaData() {
+        muatLokasi();
+        muatPetugas();
+        muatKendaraan();
+    }
+
+    private void muatLokasi() {
+        try {
+            daftarLokasi = lokasiDAO.findAll();
+            mapPenanggungJawab = lokasiDAO.findPenanggungJawabByLokasi();
+        } catch (SQLException ex) {
+            DataStore ds = DataStore.getInstance();
+            daftarLokasi = new ArrayList<>(ds.getDaftarLokasi());
+            mapPenanggungJawab = new HashMap<>();
+            for (var p : ds.getDaftarPengguna()) {
+                if (p instanceof PengurusBlok pb && pb.getIdBlokTanggungJawab() != null) {
+                    mapPenanggungJawab.put(pb.getIdBlokTanggungJawab(), pb.getUsername());
+                }
+            }
+        }
+        tampilkanTabelLokasi(txtCariLokasi.getText());
+    }
+
+    private void muatPetugas() {
+        try {
+            daftarPetugas = penggunaDAO.findAllPetugas();
+        } catch (SQLException ex) {
+            daftarPetugas = new ArrayList<>();
+            for (var p : DataStore.getInstance().getDaftarPengguna()) {
+                if (p instanceof Petugas petugas) {
+                    daftarPetugas.add(petugas);
+                }
+            }
+        }
+        tampilkanTabelPetugas(txtCariPetugas.getText());
+    }
+
+    private void muatKendaraan() {
+        try {
+            daftarKendaraan = kendaraanDAO.findAll();
+        } catch (SQLException ex) {
+            daftarKendaraan = new ArrayList<>(DataStore.getInstance().getDaftarKendaraan());
+        }
+        tampilkanTabelKendaraan(txtCariKendaraan.getText());
+    }
+
+    private void tampilkanTabelLokasi(String keyword) {
+        String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        DefaultTableModel model = (DefaultTableModel) tblLokasi.getModel();
+        model.setRowCount(0);
+
+        for (LokasiPenampungan l : daftarLokasi) {
+            String pj = mapPenanggungJawab.getOrDefault(l.getIdLokasi(), "â€”");
+            boolean cocok = q.isEmpty()
+                    || l.getIdLokasi().toLowerCase(Locale.ROOT).contains(q)
+                    || l.getNamaBlok().toLowerCase(Locale.ROOT).contains(q)
+                    || l.getJenisSampah().toLowerCase(Locale.ROOT).contains(q)
+                    || pj.toLowerCase(Locale.ROOT).contains(q);
+            if (cocok) {
+                model.addRow(new Object[]{l.getIdLokasi(), l.getNamaBlok(), l.getJenisSampah(), pj, "Ubah / Hapus"});
+            }
+        }
+    }
+
+    private void tampilkanTabelPetugas(String keyword) {
+        String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        DefaultTableModel model = (DefaultTableModel) tblPetugas.getModel();
+        model.setRowCount(0);
+
+        for (Petugas p : daftarPetugas) {
+            String status = p.isTersedia() ? "Tersedia" : "Bertugas";
+            String idTampil = p.getIdPetugas() != null ? p.getIdPetugas() : p.getId();
+            boolean cocok = q.isEmpty()
+                    || idTampil.toLowerCase(Locale.ROOT).contains(q)
+                    || p.getId().toLowerCase(Locale.ROOT).contains(q)
+                    || p.getNama().toLowerCase(Locale.ROOT).contains(q)
+                    || p.getUsername().toLowerCase(Locale.ROOT).contains(q)
+                    || status.toLowerCase(Locale.ROOT).contains(q);
+            if (cocok) {
+                model.addRow(new Object[]{idTampil, p.getNama(), p.getUsername(), status, "Ubah / Hapus"});
+            }
+        }
+    }
+
+    private void tampilkanTabelKendaraan(String keyword) {
+        String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        DefaultTableModel model = (DefaultTableModel) tblKendaraan.getModel();
+        model.setRowCount(0);
+
+        for (Kendaraan k : daftarKendaraan) {
+            String status = k.isTersedia() ? "Tersedia" : "Dipakai";
+            String kapasitasStr = formatKapasitas(k.getKapasitasAngkut());
+            boolean cocok = q.isEmpty()
+                    || k.getIdKendaraan().toLowerCase(Locale.ROOT).contains(q)
+                    || k.getNama().toLowerCase(Locale.ROOT).contains(q)
+                    || k.getPlat().toLowerCase(Locale.ROOT).contains(q)
+                    || kapasitasStr.toLowerCase(Locale.ROOT).contains(q)
+                    || status.toLowerCase(Locale.ROOT).contains(q);
+            if (cocok) {
+                model.addRow(new Object[]{
+                        k.getIdKendaraan(), k.getNama(), k.getPlat(), kapasitasStr, status, "Ubah / Hapus"
+                });
+            }
+        }
+    }
+
+    private static String formatKapasitas(double kapasitas) {
+        if (kapasitas == Math.floor(kapasitas)) {
+            return ((long) kapasitas) + " m3";
+        }
+        return kapasitas + " m3";
+    }
+
+    private void resetForm(String subject) {
+        switch (subject) {
+            case "Lokasi" -> {
+                editIdLokasi = null;
+                txtNama.setText("");
+                cmbJenis.setSelectedIndex(0);
+                txtPenanggungJawab.setText("");
+                tblLokasi.clearSelection();
+            }
+            case "Petugas" -> {
+                editPetugas = null;
+                txtNamaPetugas.setText("");
+                txtUsername.setText("");
+                txtPassword.setText("");
+                tblPetugas.clearSelection();
+            }
+            case "Kendaraan" -> {
+                editKendaraan = null;
+                txtNamaKendaraan.setText("");
+                txtPlat.setText("");
+                txtKapasitas.setText("");
+                tblKendaraan.clearSelection();
+            }
+            default -> { }
+        }
+    }
+
+    private void dataAction(String actionName, String subject) {
+        try {
+            switch (subject) {
+                case "Lokasi" -> prosesLokasi(actionName);
+                case "Petugas" -> prosesPetugas(actionName);
+                case "Kendaraan" -> prosesKendaraan(actionName);
+                default -> { }
+            }
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Validasi Input", JOptionPane.WARNING_MESSAGE);
+        } catch (SQLException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Operasi Gagal", JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    private void prosesLokasi(String action) throws SQLException {
+        switch (action) {
+            case "Cari" -> tampilkanTabelLokasi(txtCariLokasi.getText());
+            case "+ Tambah" -> {
+                resetForm("Lokasi");
+                txtNama.requestFocusInWindow();
+            }
+            case "Ubah" -> {
+                int row = tblLokasi.getSelectedRow();
+                if (row < 0) {
+                    throw new IllegalArgumentException("Pilih baris lokasi yang ingin diubah terlebih dahulu.");
+                }
+                String id = String.valueOf(tblLokasi.getValueAt(row, 0));
+                LokasiPenampungan terpilih = daftarLokasi.stream()
+                        .filter(l -> l.getIdLokasi().equals(id))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Data lokasi tidak ditemukan."));
+
+                editIdLokasi = terpilih.getIdLokasi();
+                txtNama.setText(terpilih.getNamaBlok());
+                cmbJenis.setSelectedItem(terpilih.getJenisSampah());
+                txtPenanggungJawab.setText(mapPenanggungJawab.getOrDefault(editIdLokasi, ""));
+            }
+            case "Simpan" -> {
+                String namaBlok = txtNama.getText().trim();
+                String jenisSampah = String.valueOf(cmbJenis.getSelectedItem());
+                String penanggungJawab = txtPenanggungJawab.getText().trim();
+
+                if (namaBlok.isEmpty()) {
+                    throw new IllegalArgumentException("Nama blok wajib diisi.");
+                }
+
+                if (editIdLokasi == null) {
+                    String idBaru = lokasiDAO.generateNextId();
+                    lokasiDAO.insert(new LokasiPenampungan(idBaru, namaBlok, jenisSampah));
+                    if (!penanggungJawab.isEmpty() && !"â€”".equals(penanggungJawab)) {
+                        lokasiDAO.aturPenanggungJawab(idBaru, penanggungJawab);
+                    }
+                    JOptionPane.showMessageDialog(this, "Data lokasi berhasil ditambahkan.");
+                } else {
+                    lokasiDAO.update(new LokasiPenampungan(editIdLokasi, namaBlok, jenisSampah));
+                    lokasiDAO.aturPenanggungJawab(editIdLokasi, penanggungJawab);
+                    JOptionPane.showMessageDialog(this, "Data lokasi berhasil diperbarui.");
+                }
+                muatLokasi();
+                resetForm("Lokasi");
+            }
+            case "Hapus" -> {
+                int row = tblLokasi.getSelectedRow();
+                if (row < 0) {
+                    throw new IllegalArgumentException("Pilih baris lokasi yang ingin dihapus terlebih dahulu.");
+                }
+                String id = String.valueOf(tblLokasi.getValueAt(row, 0));
+                String namaBlok = String.valueOf(tblLokasi.getValueAt(row, 1));
+                int konfirmasi = JOptionPane.showConfirmDialog(this,
+                        "Hapus lokasi '" + namaBlok + "' (" + id + ")?",
+                        "Konfirmasi Hapus Lokasi",
+                        JOptionPane.YES_NO_OPTION);
+                if (konfirmasi == JOptionPane.YES_OPTION) {
+                    lokasiDAO.delete(id);
+                    muatLokasi();
+                    resetForm("Lokasi");
+                    JOptionPane.showMessageDialog(this, "Data lokasi berhasil dihapus.");
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private void prosesPetugas(String action) throws SQLException {
+        switch (action) {
+            case "Cari" -> tampilkanTabelPetugas(txtCariPetugas.getText());
+            case "+ Tambah" -> {
+                resetForm("Petugas");
+                txtNamaPetugas.requestFocusInWindow();
+            }
+            case "Ubah" -> {
+                int row = tblPetugas.getSelectedRow();
+                if (row < 0) {
+                    throw new IllegalArgumentException("Pilih baris petugas yang ingin diubah terlebih dahulu.");
+                }
+                String idKolom = String.valueOf(tblPetugas.getValueAt(row, 0));
+                Petugas terpilih = daftarPetugas.stream()
+                        .filter(p -> idKolom.equals(p.getIdPetugas()) || idKolom.equals(p.getId()))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Data petugas tidak ditemukan."));
+
+                editPetugas = terpilih;
+                txtNamaPetugas.setText(terpilih.getNama());
+                txtUsername.setText(terpilih.getUsername());
+                txtPassword.setText("");
+            }
+            case "Simpan" -> {
+                String nama = txtNamaPetugas.getText().trim();
+                String username = txtUsername.getText().trim();
+                String password = new String(txtPassword.getPassword()).trim();
+
+                if (nama.isEmpty() || username.isEmpty()) {
+                    throw new IllegalArgumentException("Nama dan username petugas wajib diisi.");
+                }
+
+                if (editPetugas == null) {
+                    if (password.isEmpty()) {
+                        throw new IllegalArgumentException("Password wajib diisi untuk petugas baru.");
+                    }
+                    Petugas baru = new Petugas(null, nama, username, password, null);
+                    penggunaDAO.insertPetugas(baru, password);
+                    JOptionPane.showMessageDialog(this, "Data petugas berhasil ditambahkan.");
+                } else {
+                    Petugas diperbarui = new Petugas(
+                            editPetugas.getId(),
+                            nama,
+                            username,
+                            password,
+                            editPetugas.getIdPetugas()
+                    );
+                    diperbarui.setTersedia(editPetugas.isTersedia());
+                    penggunaDAO.updatePetugas(diperbarui);
+                    JOptionPane.showMessageDialog(this, "Data petugas berhasil diperbarui.");
+                }
+                muatPetugas();
+                resetForm("Petugas");
+            }
+            case "Hapus" -> {
+                int row = tblPetugas.getSelectedRow();
+                if (row < 0) {
+                    throw new IllegalArgumentException("Pilih baris petugas yang ingin dihapus terlebih dahulu.");
+                }
+                String idKolom = String.valueOf(tblPetugas.getValueAt(row, 0));
+                Petugas terpilih = daftarPetugas.stream()
+                        .filter(p -> idKolom.equals(p.getIdPetugas()) || idKolom.equals(p.getId()))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Data petugas tidak ditemukan."));
+
+                int konfirmasi = JOptionPane.showConfirmDialog(this,
+                        "Hapus petugas '" + terpilih.getNama() + "' (" + idKolom + ")?",
+                        "Konfirmasi Hapus Petugas",
+                        JOptionPane.YES_NO_OPTION);
+                if (konfirmasi == JOptionPane.YES_OPTION) {
+                    penggunaDAO.deletePetugas(terpilih.getId());
+                    muatPetugas();
+                    resetForm("Petugas");
+                    JOptionPane.showMessageDialog(this, "Data petugas berhasil dihapus.");
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private void prosesKendaraan(String action) throws SQLException {
+        switch (action) {
+            case "Cari" -> tampilkanTabelKendaraan(txtCariKendaraan.getText());
+            case "+ Tambah" -> {
+                resetForm("Kendaraan");
+                txtNamaKendaraan.requestFocusInWindow();
+            }
+            case "Ubah" -> {
+                int row = tblKendaraan.getSelectedRow();
+                if (row < 0) {
+                    throw new IllegalArgumentException("Pilih baris kendaraan yang ingin diubah terlebih dahulu.");
+                }
+                String id = String.valueOf(tblKendaraan.getValueAt(row, 0));
+                Kendaraan terpilih = daftarKendaraan.stream()
+                        .filter(k -> k.getIdKendaraan().equals(id))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Data kendaraan tidak ditemukan."));
+
+                editKendaraan = terpilih;
+                txtNamaKendaraan.setText(terpilih.getNama());
+                txtPlat.setText(terpilih.getPlat());
+                double kap = terpilih.getKapasitasAngkut();
+                txtKapasitas.setText(kap == Math.floor(kap) ? String.valueOf((long) kap) : String.valueOf(kap));
+            }
+            case "Simpan" -> {
+                String nama = txtNamaKendaraan.getText().trim();
+                String plat = txtPlat.getText().trim().toUpperCase(Locale.ROOT);
+                String kapasitasText = txtKapasitas.getText().trim().replace(',', '.');
+
+                if (nama.isEmpty() || plat.isEmpty() || kapasitasText.isEmpty()) {
+                    throw new IllegalArgumentException("Nama, plat nomor, dan kapasitas angkut wajib diisi.");
+                }
+
+                double kapasitas;
+                try {
+                    kapasitas = Double.parseDouble(kapasitasText);
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException("Kapasitas angkut harus berupa angka yang valid.");
+                }
+                if (!Double.isFinite(kapasitas) || kapasitas <= 0) {
+                    throw new IllegalArgumentException("Kapasitas angkut harus lebih besar dari 0.");
+                }
+
+                if (editKendaraan == null) {
+                    kendaraanDAO.insert(new Kendaraan(null, nama, plat, kapasitas));
+                    JOptionPane.showMessageDialog(this, "Data kendaraan berhasil ditambahkan.");
+                } else {
+                    Kendaraan diperbarui = new Kendaraan(editKendaraan.getIdKendaraan(), nama, plat, kapasitas);
+                    diperbarui.setTersedia(editKendaraan.isTersedia());
+                    kendaraanDAO.update(diperbarui);
+                    JOptionPane.showMessageDialog(this, "Data kendaraan berhasil diperbarui.");
+                }
+                muatKendaraan();
+                resetForm("Kendaraan");
+            }
+            case "Hapus" -> {
+                int row = tblKendaraan.getSelectedRow();
+                if (row < 0) {
+                    throw new IllegalArgumentException("Pilih baris kendaraan yang ingin dihapus terlebih dahulu.");
+                }
+                String id = String.valueOf(tblKendaraan.getValueAt(row, 0));
+                String nama = String.valueOf(tblKendaraan.getValueAt(row, 1));
+                int konfirmasi = JOptionPane.showConfirmDialog(this,
+                        "Hapus kendaraan '" + nama + "' (" + id + ")?",
+                        "Konfirmasi Hapus Kendaraan",
+                        JOptionPane.YES_NO_OPTION);
+                if (konfirmasi == JOptionPane.YES_OPTION) {
+                    kendaraanDAO.delete(id);
+                    muatKendaraan();
+                    resetForm("Kendaraan");
+                    JOptionPane.showMessageDialog(this, "Data kendaraan berhasil dihapus.");
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private static final class AksiRowRenderer extends JPanel implements TableCellRenderer {
+        private final JButton btnUbah = new JButton("Ubah");
+        private final JButton btnHapus = new JButton("Hapus");
+
+        AksiRowRenderer() {
+            super(new FlowLayout(FlowLayout.CENTER, 4, 2));
+            btnUbah.setMargin(new Insets(2, 8, 2, 8));
+            btnHapus.setMargin(new Insets(2, 8, 2, 8));
+            add(btnUbah);
+            add(btnHapus);
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            setBackground(isSelected ? table.getSelectionBackground() : table.getBackground());
+            return this;
+        }
+    }
+
+    private final class AksiRowEditor extends AbstractCellEditor implements TableCellEditor {
+        private final JPanel panel = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 2));
+        private final JButton btnUbah = new JButton("Ubah");
+        private final JButton btnHapus = new JButton("Hapus");
+        private int editingRow = -1;
+
+        AksiRowEditor(JTable table, String subject) {
+            btnUbah.setMargin(new Insets(2, 8, 2, 8));
+            btnHapus.setMargin(new Insets(2, 8, 2, 8));
+            panel.add(btnUbah);
+            panel.add(btnHapus);
+
+            btnUbah.addActionListener(e -> {
+                int targetRow = editingRow;
+                fireEditingStopped();
+                SwingUtilities.invokeLater(() -> {
+                    if (targetRow >= 0 && targetRow < table.getRowCount()) {
+                        table.setRowSelectionInterval(targetRow, targetRow);
+                        dataAction("Ubah", subject);
+                    }
+                });
+            });
+
+            btnHapus.addActionListener(e -> {
+                int targetRow = editingRow;
+                fireEditingStopped();
+                SwingUtilities.invokeLater(() -> {
+                    if (targetRow >= 0 && targetRow < table.getRowCount()) {
+                        table.setRowSelectionInterval(targetRow, targetRow);
+                        dataAction("Hapus", subject);
+                    }
+                });
+            });
+        }
+
+        @Override
+        public Component getTableCellEditorComponent(JTable table, Object value, boolean isSelected, int row, int column) {
+            this.editingRow = row;
+            panel.setBackground(table.getSelectionBackground());
+            return panel;
+        }
+
+        @Override
+        public Object getCellEditorValue() {
+            return "Ubah / Hapus";
+        }
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\admin\PenugasanPanel.java =====
+package smartwaste.ui.admin;
+
+import java.awt.*;
+import javax.swing.*;
+import smartwaste.model.*;
+import smartwaste.service.DataStore;
+import static smartwaste.ui.UITheme.*;
+
+final class PenugasanPanel extends JPanel {
+    private final DataStore data = DataStore.getInstance();
+    private final JComboBox<LokasiPenampungan> cmbLokasi = new JComboBox<>(data.getDaftarLokasi().toArray(LokasiPenampungan[]::new));
+    private final JComboBox<Petugas> cmbPetugas = new JComboBox<>(data.getPetugasTersedia().toArray(Petugas[]::new));
+    private final JComboBox<Kendaraan> cmbKendaraan = new JComboBox<>(data.getKendaraanTersedia().toArray(Kendaraan[]::new));
+    private final JTextField txtTanggal = new JTextField();
+    private final JTextField txtJam = new JTextField();
+    private final JButton btnSimpan = primaryButton("Simpan Penugasan");
+    private final JButton btnBatal = new JButton("Batal");
+    private final JLabel recommendation = new JLabel();
+
+    PenugasanPanel() {
+        super(new GridLayout(1, 2, 14, 0));
+        add(fields(title("Form Penugasan"), "Lokasi", cmbLokasi, "Petugas", cmbPetugas,
+                "Kendaraan", cmbKendaraan, "Tanggal (dd-MM-yyyy)", txtTanggal, "Jam (HH:mm)", txtJam,
+                btnSimpan, btnBatal));
+        JTable active = table(new String[]{"Lokasi","Petugas","Status"}, data.getDaftarPenugasan().stream()
+                .filter(task -> task.getStatus() != StatusPenugasan.SELESAI)
+                .map(task -> new Object[]{task.getLokasi(),task.getPetugas(),task.getStatus().getLabel()})
+                .toArray(Object[][]::new));
+        JPanel right = panel();
+        right.add(fields(title("Rekomendasi Sistem"), recommendation, title("Alur Status Tugas"), ALUR,
+                title("Tugas Aktif")), BorderLayout.NORTH);
+        right.add(new JScrollPane(active));
+        add(right);
+        cmbLokasi.addActionListener(event -> updatePreview());
+        updatePreview();
+        btnSimpan.addActionListener(event -> simpan());
+        btnBatal.addActionListener(event -> {
+            cmbLokasi.setSelectedIndex(0);
+            cmbPetugas.setSelectedIndex(0);
+            cmbKendaraan.setSelectedIndex(0);
+            txtTanggal.setText("");
+            txtJam.setText("");
+        });
+    }
+
+    private void updatePreview() {
+        LokasiPenampungan location = (LokasiPenampungan) cmbLokasi.getSelectedItem();
+        LaporanKapasitas report = data.getLaporanTerbaru(location);
+        recommendation.setText(report == null ? "Belum ada laporan" : location + " Â· " + report.getKapasitas()
+                + "% Â· " + new PrioritasPengangkutan().hitungPrioritas(report.getKapasitas()).getLabel());
+    }
+
+    void pilihLokasi(LokasiPenampungan lokasi) {
+        if (lokasi == null) {
+            return;
+        }
+        for (int i = 0; i < cmbLokasi.getItemCount(); i++) {
+            LokasiPenampungan item = cmbLokasi.getItemAt(i);
+            if (item != null && item.getIdLokasi().equals(lokasi.getIdLokasi())) {
+                cmbLokasi.setSelectedIndex(i);
+                updatePreview();
+                return;
+            }
+        }
+        cmbLokasi.addItem(lokasi);
+        cmbLokasi.setSelectedItem(lokasi);
+        updatePreview();
+    }
+
+    private void simpan() {
+        // TODO [ANGGOTA 3]: Validasi jadwal dan ketersediaan, lalu simpan dalam transaksi.
+        todo(this, 3, "Simpan penugasan dan sinkronkan ketersediaan.");
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\admin\RiwayatPanel.java =====
+package smartwaste.ui.admin;
+
+import java.awt.*;
+import javax.swing.*;
+import smartwaste.service.DataStore;
+import static smartwaste.ui.UITheme.*;
+
+final class RiwayatPanel extends JPanel {
+    private final JTabbedPane tabRiwayat = new JTabbedPane();
+    private final JTextField txtDari = new JTextField(10);
+    private final JTextField txtSampai = new JTextField(10);
+    private final JComboBox<String> cmbBlok = new JComboBox<>(new String[]{"Semua","Blok A","Blok B","Blok C","Blok D"});
+    private final JButton btnTampilkan = primaryButton("Tampilkan");
+    private final JTable tblLaporan;
+    private final JTable tblRiwayat;
+
+    RiwayatPanel() {
+        super(new BorderLayout(8, 8));
+        var data = DataStore.getInstance();
+        var reports = data.getDaftarLaporan();
+        tblLaporan = table(new String[]{"Waktu","Blok","Kapasitas","Pelapor","Status"}, reports.stream()
+                .map(r -> new Object[]{r.getTanggalLaporan(),r.getLokasi(),r.getKapasitas() + "%",
+                    r.getPelapor().getUsername(),r.getStatus().getLabel()}).toArray(Object[][]::new));
+        tblRiwayat = table(new String[]{"Tanggal","Blok","Petugas","Kendaraan","Status Akhir","Selesai"},
+                data.getDaftarPenugasan().stream().map(t -> new Object[]{t.getJadwal(),t.getLokasi(),
+                    t.getPetugas(),t.getKendaraan(),t.getStatus().getLabel(),t.getWaktuSelesai()}).toArray(Object[][]::new));
+        JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        filters.add(new JLabel("Dari tanggal"));
+        filters.add(txtDari);
+        filters.add(new JLabel("Sampai tanggal"));
+        filters.add(txtSampai);
+        filters.add(cmbBlok);
+        filters.add(btnTampilkan);
+
+        JPanel reportTab = panel();
+        JLabel note = new JLabel("Pilih laporan untuk melihat catatan.");
+        tblLaporan.getSelectionModel().addListSelectionListener(event -> {
+            int row = tblLaporan.getSelectedRow();
+            if (row < 0) return;
+            String text = reports.get(tblLaporan.convertRowIndexToModel(row)).getCatatan();
+            note.setText(text == null ? "Tidak ada catatan." : text);
+        });
+        reportTab.add(new JScrollPane(tblLaporan));
+        reportTab.add(note, BorderLayout.SOUTH);
+        tabRiwayat.addTab("Riwayat Laporan", reportTab);
+        tabRiwayat.addTab("Riwayat Pengangkutan", new JScrollPane(tblRiwayat));
+        add(filters, BorderLayout.NORTH);
+        add(tabRiwayat);
+        btnTampilkan.addActionListener(event -> filter());
+    }
+
+    private void filter() {
+        // TODO [ANGGOTA 3]: Terapkan filter tanggal dan blok untuk kedua tab.
+        todo(this, 3, "Filter riwayat berdasarkan tanggal dan blok.");
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\pengurus\PengurusFrame.java =====
+package smartwaste.ui.pengurus;
+
+import java.awt.*;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+import smartwaste.config.DatabaseConnection;
+import smartwaste.dao.mysql.MysqlLaporanDAO;
+import smartwaste.model.*;
+import static smartwaste.ui.UITheme.*;
+
+public final class PengurusFrame extends JFrame {
+    private static final Color WARNA_ERROR = new Color(170, 35, 45);
+    private static final Color WARNA_SUKSES = new Color(19, 110, 89);
+    private static final DateTimeFormatter FORMAT_WAKTU =
+            DateTimeFormatter.ofPattern("dd MMM, HH:mm", Locale.forLanguageTag("id-ID"));
+
+    private final PengurusBlok user;
+    private final MysqlLaporanDAO laporanDAO = new MysqlLaporanDAO();
+
+    private final JComboBox<LokasiPenampungan> cmbLokasi = new JComboBox<>();
+    private final JTextField txtKapasitas = new JTextField();
+    private final JLabel lblValidasi = new JLabel(" ");
+    private final JTextField txtJenisSampah = new JTextField();
+    private final JTextArea txtCatatan = new JTextArea(4, 25);
+    private final JButton btnKirim = primaryButton("Kirim");
+    private final JButton btnReset = new JButton("Reset");
+    private final JTable tblRiwayat;
+
+    public PengurusFrame(PengurusBlok user) {
+        super("Dashboard Pengurus Blok - Kirim Laporan Kapasitas");
+        this.user = user;
+
+        lblValidasi.setForeground(WARNA_ERROR);
+
+        txtJenisSampah.setEditable(false);
+        txtJenisSampah.setBackground(new Color(245, 248, 247));
+
+        txtCatatan.setLineWrap(true);
+        txtCatatan.setWrapStyleWord(true);
+        JScrollPane scrollCatatan = new JScrollPane(txtCatatan);
+        scrollCatatan.setPreferredSize(new Dimension(0, 90));
+
+        JPanel tombolBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        tombolBar.setBackground(Color.WHITE);
+        tombolBar.add(btnKirim);
+        tombolBar.add(btnReset);
+
+        JPanel form = fields(
+                title("Form Laporan"),
+                "Lokasi penampungan", cmbLokasi,
+                "Kapasitas terisi (0-100)%", txtKapasitas,
+                lblValidasi,
+                "Jenis sampah", txtJenisSampah,
+                "Catatan (opsional)", scrollCatatan,
+                tombolBar);
+        form.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(215, 226, 222)),
+                BorderFactory.createEmptyBorder(16, 16, 16, 16)));
+
+        tblRiwayat = table(new String[]{"Waktu", "Lokasi", "Kapasitas", "Status"}, new Object[0][0]);
+
+        JPanel history = new JPanel(new BorderLayout(0, 12));
+        history.setBackground(Color.WHITE);
+        history.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(215, 226, 222)),
+                BorderFactory.createEmptyBorder(16, 16, 16, 16)));
+        history.add(title("Riwayat Laporan Saya"), BorderLayout.NORTH);
+        history.add(new JScrollPane(tblRiwayat), BorderLayout.CENTER);
+
+        JPanel sections = new JPanel(new GridLayout(1, 2, 14, 0));
+        sections.setOpaque(false);
+        sections.add(form);
+        sections.add(history);
+
+        JPanel header = new JPanel(new BorderLayout());
+        header.setOpaque(false);
+        header.add(title("Dashboard Pengurus Blok â€” " + user.getNama()), BorderLayout.WEST);
+        header.add(exit(this), BorderLayout.EAST);
+
+        JPanel root = panel();
+        root.add(header, BorderLayout.NORTH);
+        root.add(sections, BorderLayout.CENTER);
+
+        frame(this, root, 1020, 600);
+
+        cmbLokasi.addActionListener(event -> perbaruiJenisSampah());
+        btnKirim.addActionListener(event -> kirim());
+        btnReset.addActionListener(event -> resetForm());
+
+        muatLokasiTanggungJawab();
+        muatRiwayat();
+    }
+
+    private void muatLokasiTanggungJawab() {
+        cmbLokasi.removeAllItems();
+        String idBlok = user.getIdBlokTanggungJawab();
+        if (idBlok == null || idBlok.isBlank()) {
+            txtJenisSampah.setText("â€”");
+            btnKirim.setEnabled(false);
+            tampilkanError("Akun Anda belum memiliki blok tanggung jawab.");
+            return;
+        }
+
+        String sql = "SELECT id_lokasi, nama_blok, jenis_sampah "
+                + "FROM lokasi_penampungan WHERE id_lokasi = ?";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idBlok);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    LokasiPenampungan lokasi = new LokasiPenampungan(
+                            rs.getString("id_lokasi"),
+                            rs.getString("nama_blok"),
+                            rs.getString("jenis_sampah"));
+                    cmbLokasi.addItem(lokasi);
+                    perbaruiJenisSampah();
+                } else {
+                    txtJenisSampah.setText("â€”");
+                    btnKirim.setEnabled(false);
+                    tampilkanError("Lokasi blok tanggung jawab (" + idBlok + ") tidak ditemukan di database.");
+                }
+            }
+        } catch (SQLException error) {
+            txtJenisSampah.setText("â€”");
+            btnKirim.setEnabled(false);
+            tampilkanError("Gagal memuat lokasi: " + error.getMessage());
+        }
+    }
+
+    private void perbaruiJenisSampah() {
+        LokasiPenampungan lokasi = (LokasiPenampungan) cmbLokasi.getSelectedItem();
+        txtJenisSampah.setText(lokasi == null ? "â€”" : lokasi.getJenisSampah());
+    }
+
+    private void muatRiwayat() {
+        DefaultTableModel model = (DefaultTableModel) tblRiwayat.getModel();
+        model.setRowCount(0);
+
+        try {
+            List<LaporanKapasitas> daftar = laporanDAO.findByPelapor(user.getId());
+            for (LaporanKapasitas r : daftar) {
+                String waktu = r.getTanggalLaporan() != null
+                        ? r.getTanggalLaporan().format(FORMAT_WAKTU)
+                        : "-";
+                model.addRow(new Object[]{
+                        waktu,
+                        r.getLokasi().getNamaBlok(),
+                        r.getKapasitas() + "%",
+                        r.getStatus().getLabel()
+                });
+            }
+        } catch (SQLException error) {
+            tampilkanError("Gagal memuat riwayat laporan: " + error.getMessage());
+        }
+    }
+
+    private void kirim() {
+        LokasiPenampungan lokasi = (LokasiPenampungan) cmbLokasi.getSelectedItem();
+        if (lokasi == null || !lokasi.getIdLokasi().equals(user.getIdBlokTanggungJawab())) {
+            tampilkanError("Anda hanya dapat mengirim laporan untuk blok tanggung jawab Anda.");
+            return;
+        }
+
+        String teksKapasitas = txtKapasitas.getText().trim();
+        if (teksKapasitas.isEmpty()) {
+            tampilkanError("Kapasitas terisi wajib diisi (0-100).");
+            txtKapasitas.requestFocusInWindow();
+            return;
+        }
+
+        int kapasitas;
+        try {
+            kapasitas = Integer.parseInt(teksKapasitas);
+        } catch (NumberFormatException error) {
+            tampilkanError("Kapasitas harus berupa angka bulat antara 0 sampai 100.");
+            txtKapasitas.requestFocusInWindow();
+            return;
+        }
+
+        if (kapasitas < 0 || kapasitas > 100) {
+            tampilkanError("Kapasitas harus berada di rentang 0 sampai 100.");
+            txtKapasitas.requestFocusInWindow();
+            return;
+        }
+
+        String catatan = txtCatatan.getText().trim();
+
+        try {
+            String idBaru = laporanDAO.generateNextId();
+            LaporanKapasitas laporan = new LaporanKapasitas(
+                    idBaru,
+                    lokasi,
+                    user,
+                    kapasitas,
+                    LocalDateTime.now(),
+                    catatan.isEmpty() ? null : catatan);
+
+            laporanDAO.insert(laporan);
+            txtKapasitas.setText("");
+            txtCatatan.setText("");
+            tampilkanSukses("Laporan " + idBaru + " berhasil dikirim.");
+            muatRiwayat();
+        } catch (IllegalArgumentException error) {
+            tampilkanError(error.getMessage());
+        } catch (SQLException error) {
+            tampilkanError("Gagal menyimpan laporan ke database.");
+            JOptionPane.showMessageDialog(this,
+                    "Gagal menyimpan laporan:\n" + error.getMessage(),
+                    "Kesalahan Database",
+                    JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void resetForm() {
+        txtKapasitas.setText("");
+        txtCatatan.setText("");
+        lblValidasi.setText(" ");
+        txtKapasitas.requestFocusInWindow();
+    }
+
+    private void tampilkanError(String pesan) {
+        lblValidasi.setForeground(WARNA_ERROR);
+        lblValidasi.setText(pesan);
+    }
+
+    private void tampilkanSukses(String pesan) {
+        lblValidasi.setForeground(WARNA_SUKSES);
+        lblValidasi.setText(pesan);
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\petugas\PetugasFrame.java =====
+package smartwaste.ui.petugas;
+
+import java.awt.*;
+import javax.swing.*;
+import smartwaste.model.*;
+import smartwaste.service.DataStore;
+import static smartwaste.ui.UITheme.*;
+
+public final class PetugasFrame extends JFrame {
+    private final JTable tblTugas;
+    private final JLabel lblDetail = new JLabel("Pilih tugas untuk melihat detail.");
+    private final JButton btnUbahStatus = primaryButton("Ubah Status");
+
+    public PetugasFrame(Petugas user) {
+        super("Dashboard Petugas");
+        var tasks = user.lihatTugas();
+        tblTugas = table(new String[]{"Lokasi","Jadwal","Kendaraan","Status"}, tasks.stream()
+                .map(t -> new Object[]{t.getLokasi(),t.getJadwal(),t.getKendaraan(),t.getStatus().getLabel()})
+                .toArray(Object[][]::new));
+        btnUbahStatus.setEnabled(false);
+        tblTugas.getSelectionModel().addListSelectionListener(event -> {
+            int row = tblTugas.getSelectedRow();
+            if (row < 0) {
+                lblDetail.setText("Pilih tugas untuk melihat detail.");
+                btnUbahStatus.setEnabled(false);
+                return;
+            }
+            PenugasanPengangkutan task = tasks.get(tblTugas.convertRowIndexToModel(row));
+            LaporanKapasitas report = DataStore.getInstance().getLaporanTerbaru(task.getLokasi());
+            lblDetail.setText(task.getLokasi() + " | Kapasitas: " + (report == null ? "â€”" : report.getKapasitas() + "%")
+                    + " | Kendaraan: " + task.getKendaraan());
+            boolean active = task.getStatus() != StatusPenugasan.SELESAI;
+            btnUbahStatus.setEnabled(active);
+            btnUbahStatus.setText(active ? "Ubah ke: " + task.getStatus().berikutnya().getLabel() : "Tugas selesai");
+        });
+        JPanel header = panel();
+        header.add(title("Daftar Tugas Â· " + user.getNama()));
+        header.add(exit(this), BorderLayout.EAST);
+        JPanel root = panel();
+        root.add(header, BorderLayout.NORTH);
+        root.add(new JScrollPane(tblTugas));
+        root.add(fields(title("Detail Tugas"), lblDetail, ALUR, btnUbahStatus), BorderLayout.SOUTH);
+        frame(this, root, 900, 570);
+        btnUbahStatus.addActionListener(event -> ubahStatus());
+    }
+
+    private void ubahStatus() {
+        // TODO [ANGGOTA 3]: Validasi pemilik tugas dan transisi, simpan, lalu muat ulang daftar.
+        todo(this, 3, "Simpan perubahan status tugas.");
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\LoginFrame.java =====
+package smartwaste.ui;
+
+import java.awt.*;
+import java.sql.SQLException;
+import java.util.Arrays;
+import javax.swing.*;
+import smartwaste.model.Pengguna;
+import smartwaste.service.AuthService;
+import static smartwaste.ui.UITheme.*;
+
+public final class LoginFrame extends JFrame {
+    private final JTextField txtUsername = new JTextField(24);
+    private final JPasswordField txtPassword = new JPasswordField(24);
+    private final JLabel lblPesan = new JLabel(" ");
+    private final JButton btnMasuk = primaryButton("Masuk");
+    private final AuthService authService = new AuthService();
+
+    public LoginFrame() {
+        super("Smart Waste Collection System - Login");
+
+        JLabel lblSubjudul = new JLabel("Masuk untuk melanjutkan");
+        lblSubjudul.setForeground(new Color(90, 105, 100));
+
+        lblPesan.setForeground(new Color(170, 35, 45));
+
+        JLabel lblInfoPeran = new JLabel("Peran (Admin, Pengurus Blok, Petugas) dikenali otomatis dari akun.");
+        lblInfoPeran.setFont(lblInfoPeran.getFont().deriveFont(11.5f));
+        lblInfoPeran.setForeground(new Color(95, 110, 105));
+
+        btnMasuk.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+
+        JPanel card = fields(
+                title("Smart Waste Collection"),
+                lblSubjudul,
+                "Username", txtUsername,
+                "Password", txtPassword,
+                lblPesan,
+                btnMasuk,
+                lblInfoPeran);
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(215, 226, 222)),
+                BorderFactory.createEmptyBorder(24, 28, 24, 28)));
+
+        JPanel background = panel();
+        background.setLayout(new GridBagLayout());
+        background.add(card);
+
+        frame(this, background, 640, 440);
+        btnMasuk.addActionListener(event -> masuk());
+        getRootPane().setDefaultButton(btnMasuk);
+    }
+
+    private void masuk() {
+        String username = txtUsername.getText().trim();
+        char[] password = txtPassword.getPassword();
+
+        if (username.isEmpty() || password.length == 0) {
+            Arrays.fill(password, '\0');
+            lblPesan.setText("Username dan password wajib diisi.");
+            return;
+        }
+
+        Pengguna akun;
+        try {
+            akun = authService.authenticate(username, new String(password));
+        } catch (SQLException error) {
+            lblPesan.setText("Gagal terhubung ke database. Periksa MySQL dan db.properties.");
+            JOptionPane.showMessageDialog(this,
+                    "Terjadi kesalahan koneksi database:\n" + error.getMessage(),
+                    "Kesalahan Database",
+                    JOptionPane.ERROR_MESSAGE);
+            return;
+        } finally {
+            Arrays.fill(password, '\0');
+        }
+
+        if (akun == null) {
+            lblPesan.setText("Username atau password salah.");
+            txtPassword.setText("");
+            txtPassword.requestFocusInWindow();
+            return;
+        }
+
+        lblPesan.setText(" ");
+        setVisible(false);
+        akun.tampilkanDashboard();
+        dispose();
+    }
+}
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ui\UITheme.java =====
+package smartwaste.ui;
+
+import java.awt.*;
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+
+public final class UITheme {
+    private static final Color GREEN = new Color(19, 110, 89);
+    private static final Color BACKGROUND = new Color(242, 247, 245);
+    public static final String ALUR = "Ditugaskan  â†’  OTW  â†’  Berlangsung  â†’  Selesai";
+
+    private UITheme() {}
+
+    public static void frame(JFrame window, JComponent content, int width, int height) {
+        window.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        window.setContentPane(content);
+        window.setSize(width, height);
+        window.setLocationRelativeTo(null);
+    }
+
+    public static JPanel panel() {
+        JPanel panel = new JPanel(new BorderLayout(12, 12));
+        panel.setBackground(BACKGROUND);
+        panel.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        return panel;
+    }
+
+    public static JPanel fields(Object... items) {
+        JPanel panel = new JPanel();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        panel.setBackground(Color.WHITE);
+        for (Object item : items) {
+            JComponent component = item instanceof String text ? new JLabel(text) : (JComponent) item;
+            component.setAlignmentX(Component.LEFT_ALIGNMENT);
+            if (component instanceof JTextField || component instanceof JComboBox<?>) {
+                component.setMaximumSize(new Dimension(Integer.MAX_VALUE, component.getPreferredSize().height));
+            }
+            panel.add(component);
+            panel.add(Box.createVerticalStrut(8));
+        }
+        return panel;
+    }
+
+    public static JLabel title(String name) {
+        JLabel label = new JLabel(name);
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 20f));
+        label.setForeground(GREEN);
+        return label;
+    }
+
+    public static JButton primaryButton(String label) {
+        JButton button = new JButton(label);
+        button.setForeground(Color.WHITE);
+        button.setBackground(GREEN);
+        return button;
+    }
+
+    public static void todo(Component parent, int owner, String task) {
+        JOptionPane.showMessageDialog(parent, "TODO [ANGGOTA " + owner + "]: " + task);
+    }
+
+    public static JButton exit(JFrame window) {
+        JButton button = new JButton("Keluar");
+        button.addActionListener(event -> {
+            window.dispose();
+            new LoginFrame().setVisible(true);
+        });
+        return button;
+    }
+
+    public static JTable table(String[] columns, Object[][] rows) {
+        JTable table = new JTable(new DefaultTableModel(rows, columns) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        });
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setRowHeight(27);
+        table.setFillsViewportHeight(true);
+        return table;
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\ConsoleDemo.java =====
+package smartwaste;
+
+import java.time.LocalDateTime;
+import smartwaste.model.*;
+import smartwaste.service.*;
+
+/** Uji alur tanpa GUI. Nanti diganti dengan: new LoginFrame().setVisible(true); */
+public class ConsoleDemo {
+    public static void main(String[] args) {
+        AuthService auth = new AuthService();
+        DataStore ds = DataStore.getInstance();
+        PrioritasPengangkutan aturan = new PrioritasPengangkutan();
+
+        System.out.println("=== 1. Login gagal ===");
+        System.out.println(auth.login("admin01", "salah") == null ? "Username atau password salah" : "?");
+
+        System.out.println("\n=== 2. Pengurus Blok C login & kirim laporan ===");
+        PengurusBlok pengurus = (PengurusBlok) auth.login("blokc01", "123");
+        System.out.println(pengurus.getRole() + ": " + pengurus.getNama());
+        try {
+            pengurus.kirimLaporan(ds.cariLokasi("L03"), 150);
+        } catch (IllegalArgumentException e) {
+            System.out.println("Validasi: " + e.getMessage());
+        }
+        try {
+            pengurus.kirimLaporan(ds.cariLokasi("L01"), 50);
+        } catch (IllegalStateException e) {
+            System.out.println("Aturan bisnis: " + e.getMessage());
+        }
+        LaporanKapasitas lp = pengurus.kirimLaporan(ds.cariLokasi("L03"), 95);
+        System.out.println("Laporan " + lp.getIdLaporan() + " terkirim (" + lp.getKapasitas() + "%)");
+
+        System.out.println("\n=== 3. Admin login, lihat prioritas ===");
+        Admin admin = (Admin) auth.login("admin01", "123");
+        System.out.println(admin.getRole() + ": " + admin.getNama());
+        for (LaporanKapasitas l : admin.lihatRekomendasi())
+            System.out.printf("%-8s %3d%%  %s  [%s]%n", l.getLokasi().getNamaBlok(), l.getKapasitas(),
+                    aturan.hitungPrioritas(l.getKapasitas()).getLabel(), l.getStatus().getLabel());
+        admin.periksaLaporan(lp);
+
+        System.out.println("\n=== 4. Admin membuat penugasan Blok C ===");
+        Petugas petugas = ds.getPetugasTersedia().get(0);
+        Kendaraan truk = ds.getKendaraanTersedia().get(0);
+        PenugasanPengangkutan tugas = admin.buatPenugasan(
+                ds.cariLokasi("L03"), petugas, truk, LocalDateTime.now().plusHours(1));
+        System.out.println(tugas.getIdPenugasan() + " -> " + petugas.getNama() + ", " + truk.tampilkanInfo());
+
+        System.out.println("\n=== 5. Petugas login & ubah status ===");
+        Petugas p = (Petugas) auth.login(petugas.getUsername(), "123");
+        System.out.println(p.getRole() + ": " + p.getNama());
+        while (tugas.getStatus() != StatusPenugasan.SELESAI) {
+            p.ubahStatus(tugas);
+            System.out.println("Status: " + tugas.getStatus().getLabel());
+        }
+        System.out.println(truk.tampilkanInfo());
+    }
+}
+
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\src\main\java\smartwaste\Main.java =====
+package smartwaste;
+
+import javax.swing.SwingUtilities;
+import smartwaste.ui.LoginFrame;
+
+public final class Main {
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> new LoginFrame().setVisible(true));
+    }
+}
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\database\schema.sql =====
+CREATE DATABASE IF NOT EXISTS smartwaste_db CHARACTER SET utf8mb4;
+USE smartwaste_db;
+
+CREATE TABLE IF NOT EXISTS lokasi_penampungan (
+  id_lokasi VARCHAR(16) PRIMARY KEY,
+  nama_blok VARCHAR(100) NOT NULL,
+  jenis_sampah VARCHAR(50) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pengguna (
+  id_pengguna VARCHAR(16) PRIMARY KEY,
+  nama VARCHAR(100) NOT NULL,
+  username VARCHAR(50) NOT NULL UNIQUE,
+  password VARCHAR(255) NOT NULL,
+  role ENUM('ADMIN','PENGURUS','PETUGAS') NOT NULL,
+  id_blok_tanggung_jawab VARCHAR(16),
+  id_petugas VARCHAR(16) UNIQUE,
+  tersedia BOOLEAN NOT NULL DEFAULT TRUE,
+  FOREIGN KEY (id_blok_tanggung_jawab) REFERENCES lokasi_penampungan(id_lokasi)
+);
+
+CREATE TABLE IF NOT EXISTS kendaraan (
+  id_kendaraan VARCHAR(16) PRIMARY KEY,
+  nama VARCHAR(100) NOT NULL,
+  plat VARCHAR(16) NOT NULL UNIQUE,
+  kapasitas_angkut DOUBLE NOT NULL CHECK (kapasitas_angkut > 0),
+  tersedia BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS laporan_kapasitas (
+  id_laporan VARCHAR(16) PRIMARY KEY,
+  id_lokasi VARCHAR(16) NOT NULL,
+  id_pelapor VARCHAR(16) NOT NULL,
+  kapasitas INT NOT NULL CHECK (kapasitas BETWEEN 0 AND 100),
+  catatan TEXT,
+  tanggal_laporan DATETIME NOT NULL,
+  status ENUM('TERKIRIM','DIPERIKSA') NOT NULL DEFAULT 'TERKIRIM',
+  FOREIGN KEY (id_lokasi) REFERENCES lokasi_penampungan(id_lokasi),
+  FOREIGN KEY (id_pelapor) REFERENCES pengguna(id_pengguna)
+);
+
+CREATE TABLE IF NOT EXISTS penugasan_pengangkutan (
+  id_penugasan VARCHAR(16) PRIMARY KEY,
+  id_lokasi VARCHAR(16) NOT NULL,
+  id_petugas VARCHAR(16) NOT NULL,
+  id_kendaraan VARCHAR(16) NOT NULL,
+  jadwal DATETIME NOT NULL,
+  status ENUM('DITUGASKAN','OTW','BERLANGSUNG','SELESAI') NOT NULL DEFAULT 'DITUGASKAN',
+  waktu_selesai DATETIME,
+  FOREIGN KEY (id_lokasi) REFERENCES lokasi_penampungan(id_lokasi),
+  FOREIGN KEY (id_petugas) REFERENCES pengguna(id_pengguna),
+  FOREIGN KEY (id_kendaraan) REFERENCES kendaraan(id_kendaraan)
+);
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\database\seed_dummy.sql =====
+USE smartwaste_db;
+START TRANSACTION;
+INSERT INTO lokasi_penampungan VALUES
+('L01','Blok A','Campuran'),('L02','Blok B','Campuran'),('L03','Blok C','Campuran'),('L04','Blok D','Campuran');
+
+-- Akun khusus simulasi lokal.
+INSERT INTO pengguna VALUES
+('U01','Admin Utama','admin01','123','ADMIN',NULL,NULL,TRUE),
+('U02','Pengurus A','bloka01','123','PENGURUS','L01',NULL,TRUE),
+('U03','Pengurus B','blokb01','123','PENGURUS','L02',NULL,TRUE),
+('U04','Pengurus C','blokc01','123','PENGURUS','L03',NULL,TRUE),
+('U05','Pengurus D','blokd01','123','PENGURUS','L04',NULL,TRUE),
+('U06','Petugas 1','petugas1','123','PETUGAS',NULL,'P01',FALSE),
+('U07','Petugas 2','petugas2','123','PETUGAS',NULL,'P02',TRUE),
+('U08','Petugas 3','petugas3','123','PETUGAS',NULL,'P03',TRUE);
+
+INSERT INTO kendaraan VALUES
+('K01','Truk 1','D 1234 AB',3.0,FALSE),('K02','Truk 2','D 5678 CD',2.0,TRUE);
+
+INSERT INTO laporan_kapasitas VALUES
+('LP001','L03','U04',95,'Perlu dijadwalkan','2026-11-30 08:15:00','TERKIRIM'),
+('LP002','L02','U03',80,NULL,'2026-11-30 07:40:00','TERKIRIM'),
+('LP003','L04','U05',60,NULL,'2026-11-29 17:05:00','DIPERIKSA'),
+('LP004','L01','U02',30,NULL,'2026-11-29 16:20:00','DIPERIKSA'),
+('LP005','L03','U04',70,NULL,'2026-11-28 09:00:00','DIPERIKSA'),
+('LP006','L03','U04',45,NULL,'2026-11-25 08:30:00','DIPERIKSA');
+
+INSERT INTO penugasan_pengangkutan VALUES
+('TG001','L02','U06','K01','2026-11-30 08:00:00','BERLANGSUNG',NULL),
+('TG002','L03','U06','K01','2026-11-30 10:00:00','DITUGASKAN',NULL),
+('TG003','L04','U07','K02','2026-11-27 09:00:00','SELESAI','2026-11-27 09:45:00'),
+('TG004','L01','U07','K02','2026-11-25 10:00:00','SELESAI','2026-11-25 11:05:00');
+COMMIT;
+
+
+===== D:\Projek UAS PBO\Smart-Waste-Collection\docs\PEMBAGIAN_TUGAS.md =====
+# Pembagian tugas
+
+| Anggota | Branch | File dan pekerjaan |
+|---|---|---|
+| 1 | feature/auth-pengurus | DatabaseConnection, AuthService, LoginFrame, PenggunaDAO (login), LaporanDAO (kirim dan daftar pribadi), PengurusFrame (validasi, akses blok, refresh) |
+| 2 | feature/admin-dashboard-data | DashboardPanel, DataPanel, LokasiDAO, KendaraanDAO, PenggunaDAO (CRUD Petugas), pemeriksaan laporan, KPI, rekomendasi dan pencarian |
+| 3 | feature/penugasan-petugas-riwayat | PenugasanPanel, PetugasFrame, RiwayatPanel, PenugasanDAO, filter tanggal/blok dan sinkronisasi ketersediaan |
+
+Anggota 1 dan 2 menyepakati kontrak PenggunaDAO sebelum mulai. Anggota 2 dan 3 menyepakati data lokasi yang diteruskan dari Dashboard ke Penugasan. Cari TODO dengan tag masing-masing. Buat branch dari main, commit per perubahan, push branch, dan minta review melalui PR ke main.
+
+## Skenario pengujian setelah integrasi
+
+- [ ] Login valid membuka layar yang sesuai dengan tiap peran.
+- [ ] Login salah menampilkan pesan.
+- [ ] Laporan dengan kapasitas 0 dan 100 diterima.
+- [ ] Kapasitas di luar 0â€“100 ditolak.
+- [ ] Pengurus hanya dapat mengirim untuk blok tanggung jawabnya.
+- [ ] Dashboard mengurutkan prioritas dengan batas 60 dan 90.
+- [ ] Lokasi, petugas, dan kendaraan bisa ditambah, dicari, diubah, dan dihapus saat aman.
+- [ ] Penugasan menolak petugas atau kendaraan yang sedang tidak tersedia.
+- [ ] Petugas hanya melihat tugas sendiri, mengikuti urutan status, dan melepas sumber daya saat tugas selesai serta tidak ada tugas aktif lain.
+- [ ] Filter tanggal dan blok konsisten untuk kedua tab riwayat.
+
