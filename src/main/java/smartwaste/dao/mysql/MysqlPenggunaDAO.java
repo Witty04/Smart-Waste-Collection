@@ -151,7 +151,7 @@ public final class MysqlPenggunaDAO implements PenggunaDAO {
     }
 
     @Override
-    public void updatePetugas(Petugas petugas) throws SQLException {
+    public void updatePetugas(Petugas petugas, String password) throws SQLException {
         if (petugas == null || petugas.getId() == null || petugas.getId().isBlank()) {
             throw new IllegalArgumentException("ID pengguna petugas wajib diisi untuk pembaruan.");
         }
@@ -161,7 +161,7 @@ public final class MysqlPenggunaDAO implements PenggunaDAO {
             throw new IllegalArgumentException("Nama dan username petugas wajib diisi.");
         }
 
-        String passwordBaru = petugas.getPassword();
+        String passwordBaru = password;
         boolean ubahPassword = passwordBaru != null && !passwordBaru.isBlank();
 
         String sql = ubahPassword

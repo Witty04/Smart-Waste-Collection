@@ -77,6 +77,23 @@ public class DataStore {
         return hasil;
     }
 
+    public void sinkronkanKetersediaanSumberDaya() {
+        for (Pengguna pengguna : daftarPengguna) {
+            if (pengguna instanceof Petugas petugas) {
+                boolean memilikiTugasAktif = daftarPenugasan.stream()
+                        .anyMatch(tugas -> tugas.getStatus() != StatusPenugasan.SELESAI
+                                && tugas.getPetugas().getId().equals(petugas.getId()));
+                petugas.setTersedia(!memilikiTugasAktif);
+            }
+        }
+        for (Kendaraan kendaraan : daftarKendaraan) {
+            boolean sedangDigunakan = daftarPenugasan.stream()
+                    .anyMatch(tugas -> tugas.getStatus() != StatusPenugasan.SELESAI
+                            && tugas.getKendaraan().getIdKendaraan().equals(kendaraan.getIdKendaraan()));
+            kendaraan.setTersedia(!sedangDigunakan);
+        }
+    }
+
     /** Data contoh sesuai simulasi di dokumen (A 30%, B 80%, C 95%, D 60%). */
     private void isiDataAwal() {
         LokasiPenampungan a = new LokasiPenampungan("L01", "Blok A", "Campuran");
