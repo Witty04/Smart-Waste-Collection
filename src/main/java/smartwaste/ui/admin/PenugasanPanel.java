@@ -53,6 +53,11 @@ final class PenugasanPanel extends JPanel {
         });
     }
 
+    void muatData() {
+        muatTugasAktif();
+        muatPilihanSumberDaya();
+    }
+
     private void updatePreview() {
         LokasiPenampungan location = (LokasiPenampungan) cmbLokasi.getSelectedItem();
         if (location == null) {
