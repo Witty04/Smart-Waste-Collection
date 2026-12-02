@@ -35,6 +35,7 @@ public class Petugas extends Pengguna {
         if (tugas.getPetugas() != this)
             throw new IllegalStateException("Ini bukan tugas Anda.");
         tugas.ubahStatus();
+        DataStore.getInstance().sinkronkanKetersediaanSumberDaya();
     }
 
     @Override

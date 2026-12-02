@@ -437,7 +437,7 @@ final class DataPanel extends JPanel {
                             editPetugas.getIdPetugas()
                     );
                     diperbarui.setTersedia(editPetugas.isTersedia());
-                    penggunaDAO.updatePetugas(diperbarui);
+                    penggunaDAO.updatePetugas(diperbarui, password);
                     JOptionPane.showMessageDialog(this, "Data petugas berhasil diperbarui.");
                 }
                 muatPetugas();

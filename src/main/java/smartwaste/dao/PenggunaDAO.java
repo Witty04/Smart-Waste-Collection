@@ -12,7 +12,7 @@ public interface PenggunaDAO {
 
     void insertPetugas(Petugas petugas, String password) throws SQLException;
 
-    void updatePetugas(Petugas petugas) throws SQLException;
+    void updatePetugas(Petugas petugas, String password) throws SQLException;
 
     void deletePetugas(String idPengguna) throws SQLException;
 }

@@ -93,7 +93,34 @@ public final class MysqlLaporanDAO implements LaporanDAO {
 
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    daftar.add(mapRowToLaporan(rs));
+                    LokasiPenampungan lokasi = new LokasiPenampungan(
+                            rs.getString("id_lokasi"),
+                            rs.getString("nama_blok"),
+                            rs.getString("jenis_sampah"));
+
+                    PengurusBlok pelapor = new PengurusBlok(
+                            rs.getString("id_pengguna"),
+                            rs.getString("nama"),
+                            rs.getString("username"),
+                            rs.getString("password"),
+                            rs.getString("id_blok_tanggung_jawab"));
+
+                    Timestamp ts = rs.getTimestamp("tanggal_laporan");
+                    LocalDateTime tanggal = ts != null ? ts.toLocalDateTime() : LocalDateTime.now();
+
+                    LaporanKapasitas laporan = new LaporanKapasitas(
+                            rs.getString("id_laporan"),
+                            lokasi,
+                            pelapor,
+                            rs.getInt("kapasitas"),
+                            tanggal,
+                            rs.getString("catatan"));
+
+                    if ("DIPERIKSA".equalsIgnoreCase(rs.getString("status"))) {
+                        laporan.tandaiDiperiksa();
+                    }
+
+                    daftar.add(laporan);
                 }
             }
         }
@@ -110,18 +137,18 @@ public final class MysqlLaporanDAO implements LaporanDAO {
                 + "JOIN lokasi_penampungan lok ON l.id_lokasi = lok.id_lokasi "
                 + "JOIN pengguna u ON l.id_pelapor = u.id_pengguna "
                 + "WHERE NOT EXISTS ("
-                + "    SELECT 1 FROM laporan_kapasitas l2 "
-                + "    WHERE l2.id_lokasi = l.id_lokasi "
-                + "      AND (l2.tanggal_laporan > l.tanggal_laporan "
-                + "           OR (l2.tanggal_laporan = l.tanggal_laporan AND l2.id_laporan > l.id_laporan))"
-                + ") "
-                + "ORDER BY l.kapasitas DESC, l.tanggal_laporan DESC, lok.id_lokasi ASC";
+                + "SELECT 1 FROM laporan_kapasitas newer "
+                + "WHERE newer.id_lokasi = l.id_lokasi "
+                + "AND (newer.tanggal_laporan > l.tanggal_laporan "
+                + "OR (newer.tanggal_laporan = l.tanggal_laporan "
+                + "AND newer.id_laporan > l.id_laporan))) "
+                + "ORDER BY lok.id_lokasi ASC, l.tanggal_laporan DESC, l.id_laporan DESC";
 
         try (Connection conn = DatabaseConnection.open();
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                daftar.add(mapRowToLaporan(rs));
+                daftar.add(mapLaporan(rs));
             }
         }
         return daftar;
@@ -132,52 +159,77 @@ public final class MysqlLaporanDAO implements LaporanDAO {
         if (idLaporan == null || idLaporan.isBlank()) {
             throw new IllegalArgumentException("ID laporan wajib diisi.");
         }
-
         String sql = "UPDATE laporan_kapasitas SET status = 'DIPERIKSA' WHERE id_laporan = ?";
-
         try (Connection conn = DatabaseConnection.open();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, idLaporan.trim());
             if (ps.executeUpdate() == 0) {
-                throw new SQLException("Data laporan tidak ditemukan: " + idLaporan);
+                try (PreparedStatement check = conn.prepareStatement(
+                        "SELECT 1 FROM laporan_kapasitas WHERE id_laporan = ?")) {
+                    check.setString(1, idLaporan.trim());
+                    try (ResultSet rs = check.executeQuery()) {
+                        if (!rs.next()) {
+                            throw new SQLException("Laporan tidak ditemukan: " + idLaporan);
+                        }
+                    }
+                }
             }
         }
     }
 
     @Override
     public List<LaporanKapasitas> findHistory(LocalDateTime from, LocalDateTime until, String idLokasi) throws SQLException {
-        // TODO [ANGGOTA 3]: SELECT laporan dan pelapor dengan tanggal serta lokasi opsional.
-        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
-        throw new UnsupportedOperationException("LaporanDAO.findHistory belum diimplementasikan.");
+        if (from != null && until != null && from.isAfter(until)) {
+            throw new IllegalArgumentException("Tanggal awal tidak boleh melewati tanggal akhir.");
+        }
+        List<LaporanKapasitas> daftar = new ArrayList<>();
+        StringBuilder sql = new StringBuilder("SELECT l.id_laporan, l.kapasitas, l.catatan, "
+                + "l.tanggal_laporan, l.status, lok.id_lokasi, lok.nama_blok, lok.jenis_sampah, "
+                + "u.id_pengguna, u.nama, u.username, u.password, u.id_blok_tanggung_jawab "
+                + "FROM laporan_kapasitas l "
+                + "JOIN lokasi_penampungan lok ON l.id_lokasi = lok.id_lokasi "
+                + "JOIN pengguna u ON l.id_pelapor = u.id_pengguna WHERE 1 = 1");
+        if (from != null) sql.append(" AND l.tanggal_laporan >= ?");
+        if (until != null) sql.append(" AND l.tanggal_laporan <= ?");
+        if (idLokasi != null && !idLokasi.isBlank()) sql.append(" AND l.id_lokasi = ?");
+        sql.append(" ORDER BY l.tanggal_laporan DESC, l.id_laporan DESC");
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+            int parameter = 1;
+            if (from != null) ps.setTimestamp(parameter++, Timestamp.valueOf(from));
+            if (until != null) ps.setTimestamp(parameter++, Timestamp.valueOf(until));
+            if (idLokasi != null && !idLokasi.isBlank()) ps.setString(parameter, idLokasi.trim());
+
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    daftar.add(mapLaporan(rs));
+                }
+            }
+        }
+        return daftar;
     }
 
-    private LaporanKapasitas mapRowToLaporan(ResultSet rs) throws SQLException {
+    private LaporanKapasitas mapLaporan(ResultSet rs) throws SQLException {
         LokasiPenampungan lokasi = new LokasiPenampungan(
                 rs.getString("id_lokasi"),
                 rs.getString("nama_blok"),
-                rs.getString("jenis_sampah")
-        );
-
+                rs.getString("jenis_sampah"));
         PengurusBlok pelapor = new PengurusBlok(
                 rs.getString("id_pengguna"),
                 rs.getString("nama"),
                 rs.getString("username"),
                 rs.getString("password"),
-                rs.getString("id_blok_tanggung_jawab")
-        );
-
+                rs.getString("id_blok_tanggung_jawab"));
         Timestamp ts = rs.getTimestamp("tanggal_laporan");
         LocalDateTime tanggal = ts != null ? ts.toLocalDateTime() : LocalDateTime.now();
-
         LaporanKapasitas laporan = new LaporanKapasitas(
                 rs.getString("id_laporan"),
                 lokasi,
                 pelapor,
                 rs.getInt("kapasitas"),
                 tanggal,
-                rs.getString("catatan")
-        );
-
+                rs.getString("catatan"));
         if ("DIPERIKSA".equalsIgnoreCase(rs.getString("status"))) {
             laporan.tandaiDiperiksa();
         }
