@@ -50,6 +50,23 @@ final class PenugasanPanel extends JPanel {
                 + "% · " + new PrioritasPengangkutan().hitungPrioritas(report.getKapasitas()).getLabel());
     }
 
+    void pilihLokasi(LokasiPenampungan lokasi) {
+        if (lokasi == null) {
+            return;
+        }
+        for (int i = 0; i < cmbLokasi.getItemCount(); i++) {
+            LokasiPenampungan item = cmbLokasi.getItemAt(i);
+            if (item != null && item.getIdLokasi().equals(lokasi.getIdLokasi())) {
+                cmbLokasi.setSelectedIndex(i);
+                updatePreview();
+                return;
+            }
+        }
+        cmbLokasi.addItem(lokasi);
+        cmbLokasi.setSelectedItem(lokasi);
+        updatePreview();
+    }
+
     private void simpan() {
         // TODO [ANGGOTA 3]: Validasi jadwal dan ketersediaan, lalu simpan dalam transaksi.
         todo(this, 3, "Simpan penugasan dan sinkronkan ketersediaan.");
