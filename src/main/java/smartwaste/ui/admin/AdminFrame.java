@@ -12,6 +12,7 @@ public final class AdminFrame extends JFrame {
     private final DashboardPanel pnlDashboard;
     private final DataPanel pnlData;
     private final PenugasanPanel pnlPenugasan;
+    private final RiwayatPanel pnlRiwayat;
 
     public AdminFrame(Admin admin) {
         super("Dashboard Admin");
@@ -24,11 +25,12 @@ public final class AdminFrame extends JFrame {
         pnlDashboard = new DashboardPanel(admin, this::bukaPenugasanUntukLokasi);
         pnlData = new DataPanel();
         pnlPenugasan = new PenugasanPanel();
+        pnlRiwayat = new RiwayatPanel();
 
         pnlKonten.add(pnlDashboard, "dashboard");
         pnlKonten.add(pnlData, "data");
         pnlKonten.add(pnlPenugasan, "penugasan");
-        pnlKonten.add(new RiwayatPanel(), "riwayat");
+        pnlKonten.add(pnlRiwayat, "riwayat");
 
         root.add(menu, BorderLayout.WEST);
         root.add(pnlKonten, BorderLayout.CENTER);
@@ -47,6 +49,10 @@ public final class AdminFrame extends JFrame {
                 pnlDashboard.muatData();
             } else if ("data".equals(card)) {
                 pnlData.muatSemuaData();
+            } else if ("penugasan".equals(card)) {
+                pnlPenugasan.muatData();
+            } else if ("riwayat".equals(card)) {
+                pnlRiwayat.muatData();
             }
             cards.show(pnlKonten, card);
         });
