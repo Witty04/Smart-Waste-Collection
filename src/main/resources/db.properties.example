@@ -1,0 +1,3 @@
+db.url=jdbc:mysql://localhost:3306/smartwaste_db
+db.username=smartwaste
+db.password=GANTI_PASSWORD_LOKAL
