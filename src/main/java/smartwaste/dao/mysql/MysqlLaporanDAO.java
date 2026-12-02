@@ -1,24 +1,130 @@
 package smartwaste.dao.mysql;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
-import smartwaste.model.LaporanKapasitas;
+import smartwaste.config.DatabaseConnection;
 import smartwaste.dao.LaporanDAO;
+import smartwaste.model.LaporanKapasitas;
+import smartwaste.model.LokasiPenampungan;
+import smartwaste.model.PengurusBlok;
 
 public final class MysqlLaporanDAO implements LaporanDAO {
+
+    public String generateNextId() throws SQLException {
+        String sql = "SELECT MAX(CAST(SUBSTRING(id_laporan, 3) AS UNSIGNED)) AS max_no "
+                + "FROM laporan_kapasitas WHERE id_laporan REGEXP '^LP[0-9]+$'";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            int next = 1;
+            if (rs.next()) {
+                next = rs.getInt("max_no") + 1;
+            }
+            return String.format("LP%03d", next);
+        }
+    }
+
     @Override
     public void insert(LaporanKapasitas laporan) throws SQLException {
-        // TODO [ANGGOTA 1]: INSERT termasuk pelapor, lokasi, kapasitas, dan catatan.
-        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
-        throw new UnsupportedOperationException("LaporanDAO.insert belum diimplementasikan.");
+        if (laporan == null || laporan.getPelapor() == null) {
+            throw new IllegalArgumentException("Data laporan dan pelapor wajib diisi.");
+        }
+        laporan.validasiLaporan();
+
+        String idLaporan = (laporan.getIdLaporan() == null || laporan.getIdLaporan().isBlank())
+                ? generateNextId()
+                : laporan.getIdLaporan().trim();
+
+        String sql = "INSERT INTO laporan_kapasitas "
+                + "(id_laporan, id_lokasi, id_pelapor, kapasitas, catatan, tanggal_laporan, status) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?)";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idLaporan);
+            ps.setString(2, laporan.getLokasi().getIdLokasi());
+            ps.setString(3, laporan.getPelapor().getId());
+            ps.setInt(4, laporan.getKapasitas());
+
+            String catatan = laporan.getCatatan();
+            if (catatan == null || catatan.isBlank()) {
+                ps.setNull(5, Types.VARCHAR);
+            } else {
+                ps.setString(5, catatan.trim());
+            }
+
+            LocalDateTime waktu = laporan.getTanggalLaporan() != null
+                    ? laporan.getTanggalLaporan()
+                    : LocalDateTime.now();
+            ps.setTimestamp(6, Timestamp.valueOf(waktu));
+            ps.setString(7, laporan.getStatus().name());
+
+            ps.executeUpdate();
+        }
     }
 
     @Override
     public List<LaporanKapasitas> findByPelapor(String idPelapor) throws SQLException {
-        // TODO [ANGGOTA 1]: SELECT WHERE id_pelapor, waktu terbaru dahulu.
-        // Gunakan DatabaseConnection, PreparedStatement, dan try-with-resources.
-        throw new UnsupportedOperationException("LaporanDAO.findByPelapor belum diimplementasikan.");
+        List<LaporanKapasitas> daftar = new ArrayList<>();
+        if (idPelapor == null || idPelapor.isBlank()) {
+            return daftar;
+        }
+
+        String sql = "SELECT l.id_laporan, l.kapasitas, l.catatan, l.tanggal_laporan, l.status, "
+                + "lok.id_lokasi, lok.nama_blok, lok.jenis_sampah, "
+                + "u.id_pengguna, u.nama, u.username, u.password, u.id_blok_tanggung_jawab "
+                + "FROM laporan_kapasitas l "
+                + "JOIN lokasi_penampungan lok ON l.id_lokasi = lok.id_lokasi "
+                + "JOIN pengguna u ON l.id_pelapor = u.id_pengguna "
+                + "WHERE l.id_pelapor = ? "
+                + "ORDER BY l.tanggal_laporan DESC, l.id_laporan DESC";
+
+        try (Connection conn = DatabaseConnection.open();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idPelapor.trim());
+
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    LokasiPenampungan lokasi = new LokasiPenampungan(
+                            rs.getString("id_lokasi"),
+                            rs.getString("nama_blok"),
+                            rs.getString("jenis_sampah"));
+
+                    PengurusBlok pelapor = new PengurusBlok(
+                            rs.getString("id_pengguna"),
+                            rs.getString("nama"),
+                            rs.getString("username"),
+                            rs.getString("password"),
+                            rs.getString("id_blok_tanggung_jawab"));
+
+                    Timestamp ts = rs.getTimestamp("tanggal_laporan");
+                    LocalDateTime tanggal = ts != null ? ts.toLocalDateTime() : LocalDateTime.now();
+
+                    LaporanKapasitas laporan = new LaporanKapasitas(
+                            rs.getString("id_laporan"),
+                            lokasi,
+                            pelapor,
+                            rs.getInt("kapasitas"),
+                            tanggal,
+                            rs.getString("catatan"));
+
+                    if ("DIPERIKSA".equalsIgnoreCase(rs.getString("status"))) {
+                        laporan.tandaiDiperiksa();
+                    }
+
+                    daftar.add(laporan);
+                }
+            }
+        }
+        return daftar;
     }
 
     @Override
