@@ -8,9 +8,13 @@ import javax.swing.table.DefaultTableModel;
 import smartwaste.model.*;
 import smartwaste.service.DataStore;
 import static smartwaste.ui.UITheme.*;
+import java.sql.SQLException;
+import smartwaste.dao.PenugasanDAO;
+import smartwaste.dao.mysql.MysqlPenugasanDAO;
 
 public final class PetugasFrame extends JFrame {
     private final Petugas user;
+    private final PenugasanDAO penugasanDAO = new MysqlPenugasanDAO();
     private final JTable tblTugas;
     private final JLabel lblDetail = new JLabel("Pilih tugas untuk melihat detail.");
     private final JButton btnUbahStatus = primaryButton("Ubah Status");
@@ -29,7 +33,8 @@ public final class PetugasFrame extends JFrame {
                 return;
             }
             PenugasanPengangkutan task = tasks.get(tblTugas.convertRowIndexToModel(row));
-            LaporanKapasitas report = DataStore.getInstance().getLaporanTerbaru(task.getLokasi());
+            DataStore ds = DataStore.getInstance();
+            LaporanKapasitas report = ds.getLaporanTerbaru(ds.cariLokasi(task.getLokasi().getIdLokasi()));
             lblDetail.setText(task.getLokasi() + " | Kapasitas: " + (report == null ? "—" : report.getKapasitas() + "%")
                     + " | Kendaraan: " + task.getKendaraan());
             boolean active = task.getStatus() != StatusPenugasan.SELESAI;
@@ -69,16 +74,22 @@ public final class PetugasFrame extends JFrame {
         }
 
         try {
-            user.ubahStatus(task);
+            penugasanDAO.updateStatus(task.getIdPenugasan(), user.getId(), task.getStatus().berikutnya());
             muatTugas();
-        } catch (IllegalStateException error) {
+       } catch (SQLException | IllegalStateException error) {
             JOptionPane.showMessageDialog(this, error.getMessage(),
                     "Status tidak dapat diperbarui", JOptionPane.ERROR_MESSAGE);
         }
     }
 
     private void muatTugas() {
-        tasks = new ArrayList<>(user.lihatTugas());
+        try {
+            tasks = new ArrayList<>(penugasanDAO.findByPetugas(user.getId()));
+        } catch (SQLException error) {
+            tasks = new ArrayList<>();
+            JOptionPane.showMessageDialog(this, "Gagal memuat tugas: " + error.getMessage(),
+                    "Error database", JOptionPane.ERROR_MESSAGE);
+        }
         Object[][] rows = tasks.stream()
                 .map(task -> new Object[]{task.getLokasi(), task.getJadwal(), task.getKendaraan(),
                     task.getStatus().getLabel()})
