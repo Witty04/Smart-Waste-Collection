@@ -1,6 +1,17 @@
 package smartwaste.ui.admin;
 
 import java.awt.*;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import smartwaste.dao.KendaraanDAO;
+import smartwaste.dao.LokasiDAO;
+import smartwaste.dao.PenggunaDAO;
+import smartwaste.dao.PenugasanDAO;
+import smartwaste.dao.mysql.MysqlKendaraanDAO;
+import smartwaste.dao.mysql.MysqlLokasiDAO;
+import smartwaste.dao.mysql.MysqlPenggunaDAO;
+import smartwaste.dao.mysql.MysqlPenugasanDAO;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -19,9 +30,13 @@ final class PenugasanPanel extends JPanel {
     private static final DateTimeFormatter TIME_FORMAT =
             DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT);
     private final DataStore data = DataStore.getInstance();
-    private final JComboBox<LokasiPenampungan> cmbLokasi = new JComboBox<>(data.getDaftarLokasi().toArray(LokasiPenampungan[]::new));
-    private final JComboBox<Petugas> cmbPetugas = new JComboBox<>(data.getPetugasTersedia().toArray(Petugas[]::new));
-    private final JComboBox<Kendaraan> cmbKendaraan = new JComboBox<>(data.getKendaraanTersedia().toArray(Kendaraan[]::new));
+    private final JComboBox<LokasiPenampungan> cmbLokasi = new JComboBox<>();
+    private final JComboBox<Petugas> cmbPetugas = new JComboBox<>();
+    private final JComboBox<Kendaraan> cmbKendaraan = new JComboBox<>();
+    private final PenugasanDAO penugasanDAO = new MysqlPenugasanDAO();
+    private final PenggunaDAO penggunaDAO = new MysqlPenggunaDAO();
+    private final KendaraanDAO kendaraanDAO = new MysqlKendaraanDAO();
+    private final LokasiDAO lokasiDAO = new MysqlLokasiDAO();
     private final JTextField txtTanggal = new JTextField();
     private final JTextField txtJam = new JTextField();
     private final JButton btnSimpan = primaryButton("Simpan Penugasan");
@@ -42,7 +57,7 @@ final class PenugasanPanel extends JPanel {
         add(right);
         cmbLokasi.addActionListener(event -> updatePreview());
         muatTugasAktif();
-        updatePreview();
+        muatPilihanSumberDaya();
         btnSimpan.addActionListener(event -> simpan());
         btnBatal.addActionListener(event -> {
             if (cmbLokasi.getItemCount() > 0) cmbLokasi.setSelectedIndex(0);
@@ -64,7 +79,7 @@ final class PenugasanPanel extends JPanel {
             recommendation.setText("Pilih lokasi");
             return;
         }
-        LaporanKapasitas report = data.getLaporanTerbaru(location);
+        LaporanKapasitas report = data.getLaporanTerbaru(data.cariLokasi(location.getIdLokasi()));
         recommendation.setText(report == null ? "Belum ada laporan" : location + " · " + report.getKapasitas()
                 + "% · " + new PrioritasPengangkutan().hitungPrioritas(report.getKapasitas()).getLabel());
     }
@@ -111,8 +126,7 @@ final class PenugasanPanel extends JPanel {
                     "Jadwal tidak valid", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        if (!petugas.isTersedia() || !kendaraan.isTersedia()
-                || punyaTugasAktif(petugas, kendaraan)) {
+        if (!petugas.isTersedia() || !kendaraan.isTersedia()) {
             JOptionPane.showMessageDialog(this, "Petugas atau kendaraan sudah digunakan pada tugas aktif.",
                     "Sumber daya tidak tersedia", JOptionPane.WARNING_MESSAGE);
             muatTugasAktif();
@@ -120,8 +134,14 @@ final class PenugasanPanel extends JPanel {
         }
 
         PenugasanPengangkutan tugas = new PenugasanPengangkutan(
-                data.idPenugasanBaru(), lokasi, petugas, kendaraan, jadwal);
-        data.getDaftarPenugasan().add(tugas);
+        null, lokasi, petugas, kendaraan, jadwal);
+        try {
+            penugasanDAO.insert(tugas);
+        } catch (SQLException error) {
+            JOptionPane.showMessageDialog(this, error.getMessage(),
+                    "Gagal menyimpan penugasan", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
         muatTugasAktif();
         muatPilihanSumberDaya();
         JOptionPane.showMessageDialog(this, "Penugasan berhasil disimpan.");
@@ -135,8 +155,13 @@ final class PenugasanPanel extends JPanel {
     }
 
     private void muatTugasAktif() {
-        Object[][] rows = data.getDaftarPenugasan().stream()
-                .filter(task -> task.getStatus() != StatusPenugasan.SELESAI)
+        List<PenugasanPengangkutan> aktif;
+        try {
+            aktif = penugasanDAO.findActive();
+        } catch (SQLException error) {
+            aktif = new ArrayList<>();
+        }
+        Object[][] rows = aktif.stream()
                 .map(task -> new Object[]{task.getLokasi(), task.getPetugas(), task.getStatus().getLabel()})
                 .toArray(Object[][]::new);
         activeTable.setModel(new DefaultTableModel(rows, new String[]{"Lokasi", "Petugas", "Status"}) {
@@ -149,12 +174,17 @@ final class PenugasanPanel extends JPanel {
 
     private void muatPilihanSumberDaya() {
         LokasiPenampungan lokasiTerpilih = (LokasiPenampungan) cmbLokasi.getSelectedItem();
-        cmbLokasi.setModel(new DefaultComboBoxModel<>(data.getDaftarLokasi().toArray(LokasiPenampungan[]::new)));
-        if (lokasiTerpilih != null) {
-            cmbLokasi.setSelectedItem(lokasiTerpilih);
+        try {
+            cmbLokasi.setModel(new DefaultComboBoxModel<>(lokasiDAO.findAll().toArray(LokasiPenampungan[]::new)));
+            cmbPetugas.setModel(new DefaultComboBoxModel<>(penggunaDAO.findAllPetugas().stream()
+                    .filter(Petugas::isTersedia).toArray(Petugas[]::new)));
+            cmbKendaraan.setModel(new DefaultComboBoxModel<>(kendaraanDAO.findAll().stream()
+                    .filter(Kendaraan::isTersedia).toArray(Kendaraan[]::new)));
+        } catch (SQLException error) {
+            JOptionPane.showMessageDialog(this, "Gagal memuat data: " + error.getMessage(),
+                    "Error database", JOptionPane.ERROR_MESSAGE);
         }
-        cmbPetugas.setModel(new DefaultComboBoxModel<>(data.getPetugasTersedia().toArray(Petugas[]::new)));
-        cmbKendaraan.setModel(new DefaultComboBoxModel<>(data.getKendaraanTersedia().toArray(Kendaraan[]::new)));
+        if (lokasiTerpilih != null) pilihLokasi(lokasiTerpilih);
         updatePreview();
     }
 }
