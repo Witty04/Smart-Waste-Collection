@@ -1,0 +1,70 @@
+
+@startuml
+skinparam classAttributeIconSize 0
+hide empty methods
+hide circle
+
+class Pengguna {
+  id
+  nama
+  username
+  password
+}
+
+class Admin
+class "Pengurus Blok" as Pengurus
+class Petugas {
+  status ketersediaan
+}
+
+class "Lokasi Penampungan" as Lokasi {
+  id
+  nama blok
+  jenis sampah
+}
+
+class "Laporan Kapasitas" as Laporan {
+  id
+  kapasitas (%)
+  catatan
+  tanggal
+  status
+}
+
+class "Penugasan Pengangkutan" as Penugasan {
+  id
+  jadwal
+  status
+  waktu selesai
+}
+
+class Kendaraan {
+  id
+  nama
+  plat
+  kapasitas angkut
+  status ketersediaan
+}
+
+class "Prioritas Pengangkutan" as Prioritas {
+  Tinggi (90-100)
+  Sedang (60-89)
+  Rendah (< 60)
+}
+
+' Generalisasi (pewarisan peran)
+Pengguna <|-- Admin
+Pengguna <|-- Pengurus
+Pengguna <|-- Petugas
+
+' Hubungan antar entitas
+Pengurus "0..*" -- "1" Lokasi : bertanggung jawab atas >
+Pengurus "1" -- "0..*" Laporan : mengirim >
+Laporan "0..*" -- "1" Lokasi : melaporkan kondisi >
+Admin "1" -- "0..*" Laporan : memeriksa >
+Admin "1" -- "0..*" Penugasan : membuat >
+Penugasan "0..*" -- "1" Lokasi : mengangkut dari >
+Petugas "1" -- "0..*" Penugasan : menjalankan >
+Penugasan "0..*" -- "1" Kendaraan : memakai >
+Laporan "0..*" -- "1" Prioritas : menentukan >
+@enduml
