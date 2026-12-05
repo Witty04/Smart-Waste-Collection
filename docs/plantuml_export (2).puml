@@ -1,0 +1,86 @@
+@startuml
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+hide empty methods
+
+class lokasi_penampungan {
+  + id_lokasi : varchar(16) <<PK>>
+  --
+  nama_blok : varchar(100)
+  jenis_sampah : varchar(50)
+}
+
+class pengguna {
+  + id_pengguna : varchar(16) <<PK>>
+  --
+  nama : varchar(100)
+  username : varchar(50) <<unique>>
+  password : varchar(255)
+  role : enum
+  id_blok_tanggung_jawab : varchar(16) <<FK>> [0..1]
+  id_petugas : varchar(16) <<unique>> [0..1]
+  tersedia : boolean
+}
+
+class kendaraan {
+  + id_kendaraan : varchar(16) <<PK>>
+  --
+  nama : varchar(100)
+  plat : varchar(16) <<unique>>
+  kapasitas_angkut : double
+  tersedia : boolean
+}
+
+class laporan_kapasitas {
+  + id_laporan : varchar(16) <<PK>>
+  --
+  id_lokasi : varchar(16) <<FK>>
+  id_pelapor : varchar(16) <<FK>>
+  kapasitas : int
+  catatan : text [0..1]
+  tanggal_laporan : datetime
+  status : enum
+}
+
+class penugasan_pengangkutan {
+  + id_penugasan : varchar(16) <<PK>>
+  --
+  id_lokasi : varchar(16) <<FK>>
+  id_petugas : varchar(16) <<FK>>
+  id_kendaraan : varchar(16) <<FK>>
+  jadwal : datetime
+  status : enum
+  waktu_selesai : datetime [0..1]
+}
+
+enum Role {
+  ADMIN
+  PENGURUS
+  PETUGAS
+}
+
+enum StatusLaporan {
+  TERKIRIM
+  DIPERIKSA
+}
+
+enum StatusPenugasan {
+  DITUGASKAN
+  OTW
+  BERLANGSUNG
+  SELESAI
+}
+
+' ===== Relasi (berdasarkan Foreign Key) =====
+lokasi_penampungan "1" <-- "0..*" pengguna : id_blok_tanggung_jawab\n(pengurus bertanggung jawab)
+lokasi_penampungan "1" <-- "0..*" laporan_kapasitas : id_lokasi
+pengguna "1" <-- "0..*" laporan_kapasitas : id_pelapor
+lokasi_penampungan "1" <-- "0..*" penugasan_pengangkutan : id_lokasi
+pengguna "1" <-- "0..*" penugasan_pengangkutan : id_petugas
+kendaraan "1" <-- "0..*" penugasan_pengangkutan : id_kendaraan
+
+' ===== Relasi ke enum =====
+pengguna ..> Role
+laporan_kapasitas ..> StatusLaporan
+penugasan_pengangkutan ..> StatusPenugasan
+@enduml
