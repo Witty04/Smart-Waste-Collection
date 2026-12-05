@@ -1,0 +1,42 @@
+
+
+@startuml
+title Sequence Diagram - Kirim Laporan Kapasitas
+autonumber
+
+actor "Pengurus Blok" as User
+participant "PengurusFrame" as UI
+participant "MysqlLaporanDAO" as DAO
+participant "LaporanKapasitas" as Lap
+database "MySQL" as DB
+
+User -> UI : isi kapasitas (%) & catatan,\nklik Kirim
+
+UI -> UI : validasi input\n(tidak kosong, angka, 0-100)
+
+alt input tidak valid
+  UI --> User : pesan error merah
+else input valid
+  UI -> DAO : generateNextId()
+  DAO -> DB : SELECT id laporan terakhir
+  DB --> DAO : id terakhir
+  DAO --> UI : idBaru (mis. LP007)
+
+  UI -> Lap : new LaporanKapasitas(idBaru, lokasi,\npelapor, kapasitas, now, catatan)
+  Lap -> Lap : validasiLaporan()
+  note right of Lap : status awal = TERKIRIM
+  Lap --> UI : objek laporan
+
+  UI -> DAO : insert(laporan)
+  DAO -> DB : INSERT INTO laporan_kapasitas
+  DB --> DAO : berhasil
+  DAO --> UI : selesai
+
+  UI -> UI : kosongkan form
+  UI -> DAO : findByPelapor(idPengurus)
+  DAO -> DB : SELECT laporan milik pengurus
+  DB --> DAO : daftar laporan
+  DAO --> UI : List<LaporanKapasitas>
+  UI --> User : pesan "Laporan berhasil dikirim"\n+ tabel riwayat diperbarui
+end
+@enduml

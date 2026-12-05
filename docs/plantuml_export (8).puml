@@ -1,0 +1,41 @@
+
+
+@startuml
+title Activity Diagram - Pelaporan Kapasitas Tempat Sampah
+|Pengurus Blok|
+start
+:Login ke sistem;
+:Buka form laporan\n(lokasi blok terisi otomatis);
+:Isi kapasitas (%) dan catatan;
+:Klik Kirim;
+
+|Sistem|
+if (Kapasitas valid?\n(tidak kosong, angka, 0-100)) then (tidak)
+  :Tampilkan pesan error;
+  |Pengurus Blok|
+  :Perbaiki isian;
+  |Sistem|
+  detach
+else (ya)
+  :Buat ID laporan baru;
+  :Simpan laporan\nstatus = TERKIRIM;
+  :Tampilkan pesan berhasil\ndan perbarui riwayat;
+endif
+
+|Admin|
+:Buka Dashboard;
+:Lihat laporan terbaru tiap blok\n(diurutkan dari paling penuh);
+
+|Sistem|
+:Hitung prioritas\n(>=90 Tinggi, 60-89 Sedang, <60 Rendah);
+
+|Admin|
+:Pilih laporan, klik Periksa;
+
+|Sistem|
+:Ubah status laporan\nmenjadi DIPERIKSA;
+
+|Pengurus Blok|
+:Lihat status laporan\nberubah di riwayat;
+stop
+@enduml

@@ -1,0 +1,51 @@
+
+
+@startuml
+title Activity Diagram - Penugasan dan Pengangkutan Sampah
+|Admin|
+start
+:Lihat Dashboard prioritas;
+:Pilih blok prioritas tinggi,\nklik Buat Tugas;
+:Pilih petugas dan kendaraan\nyang tersedia;
+:Isi tanggal dan jam;
+:Klik Simpan;
+
+|Sistem|
+if (Semua data terisi\ndan format benar?) then (tidak)
+  :Tampilkan peringatan;
+  |Admin|
+  :Perbaiki isian;
+  |Sistem|
+  detach
+elseif (Jadwal di masa depan?) then (tidak)
+  :Tampilkan peringatan\n"Jadwal tidak valid";
+  |Admin|
+  :Perbaiki jadwal;
+  |Sistem|
+  detach
+elseif (Petugas dan kendaraan\nmasih tersedia?) then (tidak)
+  :Tampilkan peringatan\n"Sumber daya tidak tersedia";
+  |Admin|
+  :Pilih petugas/kendaraan lain;
+  |Sistem|
+  detach
+else (ya)
+  :Buat penugasan\nstatus = DITUGASKAN;
+  :Petugas dan kendaraan\nmenjadi tidak tersedia;
+endif
+
+|Petugas|
+:Login dan lihat daftar tugas;
+:Pilih tugas;
+:Ubah status ke OTW\n(menuju lokasi);
+:Ubah status ke BERLANGSUNG\n(mengangkut sampah);
+:Ubah status ke SELESAI;
+
+|Sistem|
+:Catat waktu selesai;
+:Petugas dan kendaraan\nmenjadi tersedia kembali;
+
+|Admin|
+:Lihat hasil di Riwayat\nPengangkutan;
+stop
+@enduml

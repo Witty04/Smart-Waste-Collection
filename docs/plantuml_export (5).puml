@@ -1,0 +1,47 @@
+
+
+
+@startuml
+title Sequence Diagram - Login
+autonumber
+
+actor User
+participant "LoginFrame" as UI
+participant "AuthService" as Auth
+participant "MysqlPenggunaDAO" as DAO
+database "MySQL" as DB
+participant "Pengguna\n(Admin/PengurusBlok/Petugas)" as Akun
+
+User -> UI : isi username & password,\nklik Login
+UI -> Auth : authenticate(username, password)
+
+alt username/password kosong
+  Auth --> UI : null
+  UI --> User : pesan "Isi username dan password"
+else terisi
+  Auth -> DAO : findByUsername(username)
+  DAO -> DB : SELECT data pengguna
+  DB --> DAO : baris data / kosong
+  DAO --> Auth : Optional<Pengguna>
+
+  alt pengguna ditemukan
+    Auth -> Akun : login(username, password)
+    Akun --> Auth : true / false
+  end
+
+  alt login berhasil
+    Auth --> UI : Pengguna
+    UI -> Akun : tampilkanDashboard()
+    note right of Akun
+      Polymorphism: Admin membuka AdminFrame,
+      PengurusBlok membuka PengurusFrame,
+      Petugas membuka PetugasFrame
+    end note
+    UI -> UI : dispose() (tutup login)
+    UI --> User : dashboard sesuai peran tampil
+  else login gagal
+    Auth --> UI : null
+    UI --> User : pesan "Username atau password salah"
+  end
+end
+@enduml

@@ -1,0 +1,39 @@
+@startuml
+title Sequence Diagram - Buat Penugasan Pengangkutan
+autonumber
+
+actor Admin
+participant "DashboardPanel" as Dash
+participant "PenugasanPanel" as UI
+participant "PrioritasPengangkutan" as Prio
+participant "PenugasanPengangkutan" as Tugas
+participant "DataStore" as DS
+
+Admin -> Dash : pilih blok prioritas tinggi,\nklik "Buat Tugas"
+Dash -> UI : buka menu Penugasan\n(lokasi sudah terpilih)
+
+UI -> Prio : hitungPrioritas(kapasitas)
+Prio --> UI : Prioritas (Tinggi/Sedang/Rendah)
+UI --> Admin : tampil rekomendasi\n+ pilihan petugas & kendaraan tersedia
+
+Admin -> UI : pilih petugas, kendaraan,\nisi tanggal & jam, klik Simpan
+
+alt ada pilihan yang kosong
+  UI --> Admin : peringatan "Data belum lengkap"
+else format tanggal/jam salah
+  UI --> Admin : peringatan "Jadwal tidak valid"
+else jadwal bukan di masa depan
+  UI --> Admin : peringatan "Jadwal harus di masa depan"
+else petugas/kendaraan sedang dipakai
+  UI --> Admin : peringatan "Sumber daya tidak tersedia"
+else semua valid
+  UI -> DS : idPenugasanBaru()
+  DS --> UI : idBaru
+  UI -> Tugas : new PenugasanPengangkutan(idBaru, lokasi,\npetugas, kendaraan, jadwal)
+  note right of Tugas : status awal = DITUGASKAN
+  Tugas --> UI : objek penugasan
+  UI -> DS : getDaftarPenugasan().add(tugas)
+  UI -> UI : muatTugasAktif()\nmuatPilihanSumberDaya()
+  UI --> Admin : pesan "Penugasan berhasil disimpan"
+end
+@enduml
